@@ -169,7 +169,7 @@ impl HistoryPage {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(v, px(246.), cx)))
+                    .child(div().flex_1().min_w_0().child(video_row(v, spx(246.), cx)))
                     .when(entry.removal_token.is_some(), |d| {
                         d.child(icon_button(SharedString::from(format!("yhx-{}", v.id)), "x", cx).on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -283,7 +283,7 @@ impl Render for HistoryPage {
                 _ => {}
             }
         }
-        let width = content_width(cx).min(px(1100.));
+        let width = content_width(cx).min(spx(1100.));
         let signed_in = self.account.is_some();
         let mut tabs = div().flex().gap_2();
         let tab_defs: Vec<(HistTab, &str)> = if signed_in {
@@ -317,7 +317,7 @@ impl Render for HistoryPage {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(&h.video, px(246.), cx)))
+                    .child(div().flex_1().min_w_0().child(video_row(&h.video, spx(246.), cx)))
                     .child(icon_button(SharedString::from(format!("hx-{}", h.video.id)), "x", cx).on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         store::history_remove(&id);
@@ -337,7 +337,7 @@ impl Render for HistoryPage {
             .flex()
             .flex_col()
             .gap_4()
-            .w(px(320.))
+            .w(spx(320.))
             .flex_none()
             .child(div().flex().items_center().gap_2().border_b_1().border_color(p.border).pb_1().child(icon("search").size_4().text_color(p.text2)).child(Input::new(&self.filter).appearance(false).cleanable(true)))
             .child(

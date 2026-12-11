@@ -113,7 +113,7 @@ impl TrackMenu {
 impl Render for TrackMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
-        let mut panel = div().w(px(300.)).text_sm().text_color(p.text).child(
+        let mut panel = div().w(spx(300.)).text_sm().text_color(p.text).child(
             div()
                 .id("caption-back")
                 .flex()
@@ -153,10 +153,10 @@ impl Render for TrackMenu {
             );
         }
         let query = self.search.read(cx).value().to_string();
-        let height = (f32::from(window.viewport_size().height) - 110.).clamp(72., 320.);
+        let height = (window.viewport_size().height - spx(110.)).clamp(spx(72.), spx(320.));
         let mut list = div()
             .id("caption-languages")
-            .max_h(px(height))
+            .max_h(height)
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         let mut found = false;

@@ -430,9 +430,9 @@ impl ShortsPage {
         let cid = c.id.clone();
         let open = self.replies.contains_key(&c.id);
         let size = if is_reply { 24. } else { 32. };
-        let a = avatar(c.author_avatar.as_deref(), px(size), &c.author, cx).into_any_element();
+        let a = avatar(c.author_avatar.as_deref(), spx(size), &c.author, cx).into_any_element();
         let a = if thread || (!is_reply && open) {
-            div().flex().flex_col().items_center().flex_none().child(a).child(div().flex_1().w(px(2.)).mt_1().bg(p.border)).into_any_element()
+            div().flex().flex_col().items_center().flex_none().child(a).child(div().flex_1().w(spx(2.)).mt_1().bg(p.border)).into_any_element()
         } else {
             a
         };
@@ -610,7 +610,7 @@ impl ShortsPage {
         div()
             .flex()
             .flex_col()
-            .w(px(380.))
+            .w(spx(380.))
             .h(h)
             .rounded_xl()
             .overflow_hidden()
@@ -705,17 +705,17 @@ impl Render for ShortsPage {
         let v = self.list[self.idx].clone();
         let rem = window.rem_size();
         let yt_layout = store::settings_snapshot().shorts_yt_layout;
-        let available_h = if ui.fullscreen { ui.viewport.height.max(px(240.)) } else { (ui.viewport.height - px(88.)).max(px(400.)) };
+        let available_h = if ui.fullscreen { ui.viewport.height.max(spx(240.)) } else { (ui.viewport.height - spx(88.)).max(spx(400.)) };
         let video_w = available_h * (9. / 16.);
         // Use the space beside the video first. On small windows give the title its own row.
         let side_space = if ui.fullscreen {
             (ui.viewport.width - video_w) * 0.5 - rem * 2.
         } else {
-            let comments_w = if self.show_comments { px(380.) + rem } else { px(0.) };
+            let comments_w = if self.show_comments { spx(380.) + rem } else { spx(0.) };
             ui.content_width - video_w - comments_w - rem * 9.
         };
         let below = side_space < rem * 8. && (ui.fullscreen || !yt_layout);
-        let info_width = if yt_layout { px(250.) } else { side_space.min(px(250.)) };
+        let info_width = if yt_layout { spx(250.) } else { side_space.min(spx(250.)) };
         let compact_channel = below && !ui.fullscreen && !v.channel_name.is_empty();
         let caption_h = rem * if compact_channel { 4.5 } else { 3.5 };
         let h = if below { available_h - caption_h } else { available_h };
@@ -754,12 +754,12 @@ impl Render for ShortsPage {
                 cache.load(&Resource::Uri(next.thumbnail.clone().into()), window, cx);
             });
         }
-        let mut offset = px(0.);
+        let mut offset = spx(0.);
         let mut outgoing = None;
         if let Some(slide) = &self.slide {
             let progress = slide.started.elapsed().as_secs_f32() / SLIDE_DURATION.as_secs_f32();
             if progress < 1. && !cx.reduce_motion() {
-                let stride = (h + px(16.)) * if self.idx > slide.previous { 1. } else { -1. };
+                let stride = (h + spx(16.)) * if self.idx > slide.previous { 1. } else { -1. };
                 offset = stride * (1. - ease_in_out(progress));
                 let old = &self.list[slide.previous];
                 let (source, fit) = match slide.frame.as_ref() {
@@ -801,7 +801,7 @@ impl Render for ShortsPage {
                 .justify_center()
                 .on_scroll(cx.listener(Self::scroll_shorts))
                 .when(!below, |d| d.child(
-                    div().absolute().right((ui.viewport.width + w) * 0.5 + rem).bottom_4().w(side_space.min(px(250.))).child(title(white())),
+                    div().absolute().right((ui.viewport.width + w) * 0.5 + rem).bottom_4().w(side_space.min(spx(250.))).child(title(white())),
                 ))
                 .child(video_column(cards.child(current)))
                 .into_any_element();
@@ -912,7 +912,7 @@ impl Render for ShortsPage {
                                 navigate(Route::Channel(c), window, cx);
                             }
                         })
-                        .child(avatar(v.channel_avatar.as_deref(), px(36.), &v.channel_name, cx))
+                        .child(avatar(v.channel_avatar.as_deref(), spx(36.), &v.channel_name, cx))
                         .child(
                             div()
                                 .flex()
@@ -941,7 +941,7 @@ impl Render for ShortsPage {
             .items_center()
             .justify_center()
             // Balance the wider title column when there is room beside the controls.
-            .when(!below && !self.show_comments, |d| d.pr((side_space - info_width).clamp(px(0.), rem * 4.)))
+            .when(!below && !self.show_comments, |d| d.pr((side_space - info_width).clamp(spx(0.), rem * 4.)))
             .gap_4()
             .on_scroll(cx.listener(Self::scroll_shorts))
             .children(info_panel)
@@ -1000,7 +1000,7 @@ impl Render for ShortsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .when(edge_nav, |d| d.absolute().right(px(24.)).top_0().bottom_0().justify_center())
+                    .when(edge_nav, |d| d.absolute().right(spx(24.)).top_0().bottom_0().justify_center())
                     .child(icon_button("sh-up", "arrow-up", cx).size_12().bg(p.chip).when(!can_up, |d| d.opacity(0.3)).on_click(cx.listener(|t, _, _, cx| t.step(-1, cx))))
                     .child(icon_button("sh-down", "arrow-down", cx).size_12().bg(p.chip).when(!can_down, |d| d.opacity(0.3)).on_click(cx.listener(|t, _, _, cx| t.step(1, cx)))),
             )

@@ -252,7 +252,7 @@ pub fn near_bottom(handle: &impl ScrollbarHandle, margin: f32) -> bool {
 
 pub fn content_width(cx: &App) -> Pixels {
     let w = cx.global::<crate::ui::app::UiState>().content_width;
-    if w <= px(100.) { px(1000.) } else { w }
+    if w <= spx(100.) { spx(1000.) } else { w }
 }
 
 pub fn section_title(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -591,11 +591,11 @@ pub fn comment_body(id: impl Into<SharedString>, c: &crate::api::types::Comment,
         })
         .when_some(c.image.clone(), |d, (url, ratio)| {
             // at most 200px tall and 240px wide, aspect kept
-            let h = (240.0 / ratio).min(200.0);
+            let h = (spx(240.) / ratio).min(spx(200.));
             let w = h * ratio;
             // the id gives the image the per-element state gpui keeps the
             // animation frame in; without one a GIF only ever shows its first frame
-            d.child(img(SharedUri::from(url)).id(SharedString::from(format!("{id}-img"))).w(px(w)).h(px(h)).rounded_lg().object_fit(ObjectFit::Contain))
+            d.child(img(SharedUri::from(url)).id(SharedString::from(format!("{id}-img"))).w(w).h(h).rounded_lg().object_fit(ObjectFit::Contain))
         })
         .into_any_element()
 }

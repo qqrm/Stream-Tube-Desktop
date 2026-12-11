@@ -31,29 +31,31 @@ pub fn open(cx: &mut App) {
             let _ = h.update(cx, |_, window, cx| close(window, cx));
         }
     }
-    let size = size(px(480.), px(270.));
+    let size = size(spx(480.), spx(270.));
     let origin = cx
         .primary_display()
         .map(|d| {
             let b = d.bounds();
             point(
-                b.origin.x + b.size.width - size.width - px(24.),
-                b.origin.y + b.size.height - size.height - px(72.),
+                b.origin.x + b.size.width - size.width - spx(24.),
+                b.origin.y + b.size.height - size.height - spx(72.),
             )
         })
-        .unwrap_or(point(px(80.), px(80.)));
+        .unwrap_or(point(spx(80.), spx(80.)));
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size))),
         titlebar: None,
         kind: WindowKind::PopUp,
         is_resizable: true,
         is_minimizable: false,
-        window_min_size: Some(gpui_kit::size(px(256.), px(144.))),
+        window_min_size: Some(gpui_kit::size(spx(256.), spx(144.))),
         // never the active window on macOS (see focus), which GPUI otherwise limits to ~30 fps
         inactive_frame_interval: None,
         ..Default::default()
     };
     let res = gpui_kit::open_window(opts, cx, |window, cx| {
+        // this window hosts the player directly, without the app shell that sets its rem size
+        window.set_rem_size(px(16.0 * ui_scale()));
         let pl = active.clone();
         let view = cx.new(|cx| {
             let mut v = PlayerView::new(pl.clone(), false, cx);
@@ -257,7 +259,7 @@ impl Render for PipView {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(32.))
+                    .h(spx(32.))
                     .flex()
                     .items_center()
                     .justify_end()
@@ -281,7 +283,7 @@ impl Render for PipView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(32.))
+                            .size(spx(32.))
                             .cursor_pointer()
                             .hover(|s| s.bg(hsla(0., 0., 1., 0.15)))
                             .child(icon("x").size_4().text_color(white()))

@@ -6,6 +6,7 @@
 use super::mpv::{Mpv, MpvEvent};
 use crate::api::streams;
 use crate::store;
+use crate::ui::spx;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use std::cell::Cell;
@@ -357,8 +358,8 @@ impl Render for PreviewView {
                     d.child(
                         div()
                             .absolute()
-                            .right(px(8.))
-                            .bottom(px(14.))
+                            .right(spx(8.))
+                            .bottom(spx(14.))
                             .px_1()
                             .rounded_sm()
                             .bg(hsla(0., 0., 0., 0.75))
@@ -377,7 +378,7 @@ impl Render for PreviewView {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h(px(14.))
+                            .h(spx(14.))
                             .flex()
                             .items_end()
                             .cursor_pointer()
@@ -404,8 +405,8 @@ impl Render for PreviewView {
                             .child(
                                 div()
                                     .w_full()
-                                    .h(px(if scrubbing { 6. } else { 4. }))
-                                    .group_hover("preview-seek-g", |s| s.h(px(6.)))
+                                    .h(spx(if scrubbing { 6. } else { 4. }))
+                                    .group_hover("preview-seek-g", |s| s.h(spx(6.)))
                                     .bg(hsla(0., 0., 1., 0.35))
                                     .child(div().h_full().w(relative(frac)).bg(accent)),
                             )

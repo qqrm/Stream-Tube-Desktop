@@ -1485,7 +1485,7 @@ impl AppView {
             .rounded_full()
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
-            .child(crate::ui::avatar(acc.avatar.as_deref(), px(30.), &acc.name, cx))
+            .child(crate::ui::avatar(acc.avatar.as_deref(), spx(30.), &acc.name, cx))
             .on_click(move |ev, window, cx| {
                 let label = match &acc.handle {
                     Some(h) => format!("{}  ·  {}", acc.name, h),
@@ -1807,7 +1807,7 @@ impl AppView {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(38.))
+            .h(spx(38.))
             .px_3()
             .bg(p.bg)
             .border_b_1()
@@ -1826,10 +1826,10 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h(spx(30.))
                     .pl_3()
                     .pr_1()
-                    .w(if pinned { px(160.) } else { px(200.) })
+                    .w(if pinned { spx(160.) } else { spx(200.) })
                     .rounded_lg()
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.surface2))
@@ -1899,7 +1899,7 @@ impl AppView {
                                 .flex_none()
                                 .items_center()
                                 .justify_center()
-                                .size(px(22.))
+                                .size(spx(22.))
                                 .child(icon("pin").size_3p5().text_color(p.accent)),
                         )
                     })
@@ -1911,7 +1911,7 @@ impl AppView {
                                 .flex_none()
                                 .items_center()
                                 .justify_center()
-                                .size(px(22.))
+                                .size(spx(22.))
                                 .rounded_md()
                                 .hover(|d| d.bg(p.hover))
                                 .child(icon("x").size_3p5().text_color(p.text2))
@@ -1932,7 +1932,7 @@ impl AppView {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(30.))
+                .size(spx(30.))
                 .rounded_lg()
                 .cursor_pointer()
                 .hover(|d| d.bg(p.hover))
@@ -2101,10 +2101,10 @@ impl AppView {
                 .child(
                     div()
                         .absolute()
-                        .left(px(9.))
-                        .right(px(9.))
-                        .bottom(px(5.))
-                        .h(px(3.))
+                        .left(spx(9.))
+                        .right(spx(9.))
+                        .bottom(spx(5.))
+                        .h(spx(3.))
                         .rounded_full()
                         .bg(p.border)
                         .child(div().h_full().rounded_full().bg(p.accent).w(relative(prog.clamp(0.04, 1.0)))),
@@ -2112,17 +2112,17 @@ impl AppView {
                 .child(
                     div()
                         .absolute()
-                        .top(px(1.))
-                        .right(px(0.))
-                        .min_w(px(16.))
-                        .h(px(16.))
-                        .px(px(4.))
+                        .top(spx(1.))
+                        .right(spx(0.))
+                        .min_w(spx(16.))
+                        .h(spx(16.))
+                        .px(spx(4.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
                         .bg(p.accent)
-                        .text_size(px(10.))
+                        .text_size(spx(10.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(white())
                         .child(active.to_string())
@@ -2161,7 +2161,7 @@ impl AppView {
                 .hover(move |s| s.bg(p.hover))
                 .child(icon(ic).size_4().text_color(p.text2))
         };
-        let mut list = div().id("dlp-list").flex().flex_col().max_h(px(420.)).overflow_y_scroll().py_1();
+        let mut list = div().id("dlp-list").flex().flex_col().max_h(spx(420.)).overflow_y_scroll().py_1();
         if jobs.is_empty() {
             list = list.child(
                 div()
@@ -2209,8 +2209,8 @@ impl AppView {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(72.))
-                        .h(px(40.))
+                        .w(spx(72.))
+                        .h(spx(40.))
                         .rounded(radius)
                         .overflow_hidden()
                         .bg(p.chip)
@@ -2229,7 +2229,7 @@ impl AppView {
                             d.child(
                                 div()
                                     .mt_1()
-                                    .h(px(3.))
+                                    .h(spx(3.))
                                     .w_full()
                                     .rounded_full()
                                     .bg(p.border)
@@ -2293,9 +2293,9 @@ impl AppView {
                             .id("dlp")
                             .occlude()
                             .absolute()
-                            .top(px(52.))
-                            .right(px(150.))
-                            .w(px(400.))
+                            .top(spx(52.))
+                            .right(spx(150.))
+                            .w(spx(400.))
                             .rounded_xl()
                             .bg(p.surface2)
                             .border_1()
@@ -2684,7 +2684,7 @@ impl AppView {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(56.))
+            .h(spx(56.))
             .pl_4()
             .bg(p.bg)
             .child(
@@ -2715,12 +2715,12 @@ impl AppView {
                             .ml_2()
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| this.go(Route::Home, window, cx)))
-                            .child(crate::ui::logo(px(28.)))
+                            .child(crate::ui::logo(spx(28.)))
                             .child(crate::ui::wordmark(cx)),
                     ),
             )
             // Native caption hit testing must leave the controls clickable.
-            .child(drag_gap("drag-l").flex_1().min_w(px(24.)))
+            .child(drag_gap("drag-l").flex_1().min_w(spx(24.)))
             .child(
                 div()
                     .relative()
@@ -2728,8 +2728,8 @@ impl AppView {
                     .items_center()
                     // YouTube-width search box that gives way on narrow windows
                     .flex_shrink(1.)
-                    .min_w(px(220.))
-                    .w(px(640.))
+                    .min_w(spx(220.))
+                    .w(spx(640.))
                     .child(
                         div()
                             .flex()
@@ -2749,7 +2749,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(px(64.))
+                            .w(spx(64.))
                             .h_10()
                             .rounded_r_full()
                             .border_1()
@@ -2771,9 +2771,9 @@ impl AppView {
                                     .id("suggestions")
                                     .when(cfg!(target_os = "linux"), |d| d.occlude())
                                     .absolute()
-                                    .top(px(44.))
+                                    .top(spx(44.))
                                     .left_0()
-                                    .right(px(64.))
+                                    .right(spx(64.))
                                     .py_2()
                                     .rounded_xl()
                                     .bg(p.surface2)
@@ -2820,7 +2820,7 @@ impl AppView {
                         )
                     }),
             )
-            .child(drag_gap("drag-r").flex_1().min_w(px(24.)))
+            .child(drag_gap("drag-r").flex_1().min_w(spx(24.)))
             .child(
                 div()
                     .flex()
@@ -2953,7 +2953,7 @@ impl AppView {
                     .when(active, |d| d.bg(p.chip))
                     .hover(move |s| s.bg(p.hover))
                     .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
-                    .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(label))
+                    .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.go(r.clone(), window, cx)))
             };
             return div()
@@ -2961,7 +2961,7 @@ impl AppView {
                 .flex_col()
                 .flex_none()
                 .gap_1()
-                .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                .w(spx(COLLAPSED_SIDEBAR_WIDTH))
                 .px_1()
                 .pt_1()
                 .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
@@ -2980,14 +2980,14 @@ impl AppView {
                 .items_center()
                 .gap_5()
                 .px_3()
-                .h(px(38.))
+                .h(spx(38.))
                 .rounded_lg()
                 .cursor_pointer()
                 .text_sm()
                 .text_color(p.text)
                 .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
                 .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                .child(div().flex().flex_none().items_center().justify_center().size(spx(24.)).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
         let ic = |name: &str, active: bool| -> AnyElement {
@@ -3017,7 +3017,7 @@ impl AppView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(232.))
+            .w(spx(232.))
             .h_full()
             .px_2()
             .pt_1()
@@ -3028,7 +3028,7 @@ impl AppView {
             .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
             .child(sep())
             .child(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(px(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)).on_click(
+                heading("You").id("s-you").cursor_pointer().rounded_lg().h(spx(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)).on_click(
                     cx.listener(|this, _, window, cx| this.go(Route::Library, window, cx)),
                 ),
             )
@@ -3086,7 +3086,7 @@ impl AppView {
                 let cid = sub.channel_id.clone();
                 let active = route == Route::Channel(cid.clone());
                 col = col.child(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active)
+                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), spx(24.), &sub.name, cx), sub.name.clone(), active)
                         .on_click(cx.listener(move |this, _, window, cx| this.go(Route::Channel(cid.clone()), window, cx))),
                 );
             }
@@ -3136,7 +3136,7 @@ impl AppView {
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .top(px(56.))
+                .top(spx(56.))
                 .flex()
                 .child(
                     div()
@@ -3324,11 +3324,11 @@ impl AppView {
         };
         Some(
             deferred(
-                anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
+                anchored().position(pos).snap_to_window_with_margin(spx(8.)).child(
                     div()
                         .id("ctx-menu")
                         .occlude()
-                        .min_w(px(240.))
+                        .min_w(spx(240.))
                         .py_2()
                         .rounded_xl()
                         .bg(p.surface2)
@@ -3392,12 +3392,12 @@ impl AppView {
             .overflow_hidden()
             .bg(linear_gradient(135., linear_color_stop(rgb(c0), 0.), linear_color_stop(rgb(c2), 1.)))
             // soft light spots
-            .child(div().absolute().top(px(-60.)).left(px(-40.)).size(px(180.)).rounded_full().bg(hsla(0., 0., 1., 0.12)))
-            .child(div().absolute().bottom(px(-80.)).right(px(-30.)).size(px(220.)).rounded_full().bg(hsla(0., 0., 0., 0.12)))
+            .child(div().absolute().top(spx(-60.)).left(spx(-40.)).size(spx(180.)).rounded_full().bg(hsla(0., 0., 1., 0.12)))
+            .child(div().absolute().bottom(spx(-80.)).right(spx(-30.)).size(spx(220.)).rounded_full().bg(hsla(0., 0., 0., 0.12)))
             .child(
                 div()
                     .relative()
-                    .size(px(84.))
+                    .size(spx(84.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -3408,7 +3408,7 @@ impl AppView {
                             |d, t| d.opacity(0.25 + 0.55 * t),
                         ),
                     )
-                    .child(crate::ui::logo(px(64.))),
+                    .child(crate::ui::logo(spx(64.))),
             )
             .child(
                 div()
@@ -3434,7 +3434,7 @@ impl AppView {
             body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t("WHAT'S NEW"))).child(
                 div()
                     .id("upd-notes")
-                    .when(notes.len() > 280, |d| d.h(px(230.)))
+                    .when(notes.len() > 280, |d| d.h(spx(230.)))
                     .flex_none()
                     .overflow_y_scroll()
                     .pr_2()
@@ -3461,7 +3461,7 @@ impl AppView {
                             .child(div().text_color(p.text2).child(format!("{:.0}%", f * 100.0))),
                     )
                     .child(
-                        div().relative().w_full().h(px(8.)).rounded_full().overflow_hidden().bg(p.hover).child(
+                        div().relative().w_full().h(spx(8.)).rounded_full().overflow_hidden().bg(p.hover).child(
                             div()
                                 .relative()
                                 .h_full()
@@ -3471,7 +3471,7 @@ impl AppView {
                                 .overflow_hidden()
                                 // moving shine
                                 .child(
-                                    div().absolute().top_0().bottom_0().w(px(60.)).bg(linear_gradient(
+                                    div().absolute().top_0().bottom_0().w(spx(60.)).bg(linear_gradient(
                                         90.,
                                         linear_color_stop(hsla(0., 0., 1., 0.), 0.),
                                         linear_color_stop(hsla(0., 0., 1., 0.45), 1.),
@@ -3516,7 +3516,7 @@ impl AppView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .h(px(44.))
+                        .h(spx(44.))
                         .px_6()
                         .rounded_full()
                         .cursor_pointer()
@@ -3771,11 +3771,11 @@ impl AppView {
                     .child(
                         div()
                             .id("dialog")
-                            .w(px(if hero { 520. } else if wide { 420. } else { 380. }))
-                            .max_h(px(if hero { 640. } else { 520. }))
+                            .w(spx(if hero { 520. } else if wide { 420. } else { 380. }))
+                            .max_h(spx(if hero { 640. } else { 520. }))
                             .when(!hero, |d| d.overflow_y_scroll().p_5())
                             .when(hero, |d| d.overflow_hidden())
-                            .rounded(px(if hero { 20. } else { 12. }))
+                            .rounded(spx(if hero { 20. } else { 12. }))
                             .bg(p.surface2)
                             .shadow_2xl()
                             .on_click(|_, _, cx| cx.stop_propagation())
@@ -3784,7 +3784,7 @@ impl AppView {
                             .with_animation(
                                 "dialog-in",
                                 Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
-                                |d, t| d.opacity(t).mt(px((1. - t) * 18.)),
+                                |d, t| d.opacity(t).mt(spx((1. - t) * 18.)),
                             ),
                     ),
             )
@@ -3849,7 +3849,7 @@ impl AppView {
                 .with_animation(
                     anim_id,
                     Animation::new(std::time::Duration::from_millis(240)).with_easing(ease_out_quint()),
-                    |d, t| d.opacity(t).ml(px((1. - t) * -24.)),
+                    |d, t| d.opacity(t).ml(spx((1. - t) * -24.)),
                 )
             }))
     }
@@ -3883,7 +3883,7 @@ impl Render for AppView {
             }
         }
         let p = pal(cx);
-        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let scale = ui_scale();
         if (f32::from(window.rem_size()) - 16.0 * scale).abs() > 0.01 {
             window.set_rem_size(px(16.0 * scale));
         }
@@ -4070,7 +4070,7 @@ fn drag_gap(id: &'static str) -> Stateful<Div> {
     let gap = div()
         .id(id)
         .relative()
-        .h(px(56.))
+        .h(spx(56.))
         .window_control_area(WindowControlArea::Drag)
         .child(control_rect(WindowControlArea::Drag));
     #[cfg(target_os = "linux")]
@@ -4094,8 +4094,8 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(46.))
-            .h(px(56.))
+            .w(spx(46.))
+            .h(spx(56.))
             .relative()
             .text_color(p.text)
             .window_control_area(area)
@@ -4300,14 +4300,14 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
                     .id(SharedString::from(format!("pm-{i}")))
                     .flex()
                     .items_center()
-                    .h(px(40.))
-                    .pr(px(15.))
+                    .h(spx(40.))
+                    .pr(spx(15.))
                     .cursor_pointer()
-                    .text_size(px(13.))
+                    .text_size(spx(13.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text)
                     .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                    .child(div().w(px(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(px(20.)).text_color(text)))
+                    .child(div().w(spx(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(spx(20.)).text_color(text)))
                     .child(div().flex_1().pr_4().child(it.label.clone()))
                     .when_some(it.checked, |d, on| d.child(menu_checkbox(on)))
                     .on_click(move |_, window, cx| {
@@ -4318,13 +4318,13 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
             )
     });
     deferred(
-        anchored().position(pos).snap_to_window_with_margin(px(8.)).child(
+        anchored().position(pos).snap_to_window_with_margin(spx(8.)).child(
             div()
                 .id("ctx-menu")
                 .occlude()
-                .w(px(270.))
+                .w(spx(270.))
                 .py_2()
-                .rounded(px(12.))
+                .rounded(spx(12.))
                 // youtube.com blurs what's behind its 60% black; without a blur, a darker fill keeps it readable
                 .bg(hsla(0., 0., 0.08, 0.9))
                 .on_mouse_down_out(|_, _, cx| {
@@ -4342,18 +4342,18 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
 fn menu_checkbox(on: bool) -> impl IntoElement {
     div()
         .flex_none()
-        .w(px(34.))
-        .h(px(14.))
+        .w(spx(34.))
+        .h(spx(14.))
         .rounded_full()
         .bg(if on { hsla(0., 0., 1., 0.45) } else { hsla(0., 0., 1., 0.3) })
         .relative()
         .child(
             div()
                 .absolute()
-                .top(px(-3.))
-                .when(on, |d| d.right(px(-2.)))
-                .when(!on, |d| d.left(px(-2.)))
-                .size(px(18.))
+                .top(spx(-3.))
+                .when(on, |d| d.right(spx(-2.)))
+                .when(!on, |d| d.left(spx(-2.)))
+                .size(spx(18.))
                 .rounded_full()
                 .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
                 .shadow_sm(),

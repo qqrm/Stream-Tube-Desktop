@@ -6,7 +6,7 @@
 use crate::player::controller::{Player, PlayerHandle, player};
 use crate::ui::app::{Route, navigate};
 use crate::i18n::t as translate;
-use crate::ui::{icon, pal, toast_with_actions};
+use crate::ui::{icon, pal, spx, toast_with_actions};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -172,7 +172,7 @@ fn button(id: &'static str, name: &'static str, size: Pixels, color: Hsla, cx: &
         .flex_none()
         .items_center()
         .justify_center()
-        .size(size + px(16.))
+        .size(size + spx(16.))
         .rounded_full()
         .cursor_pointer()
         .hover(move |s| s.bg(p.hover))
@@ -189,10 +189,10 @@ impl Render for MusicBar {
         let progress = div()
             .id("music-progress")
             .absolute()
-            .top(px(-6.))
+            .top(spx(-6.))
             .left_0()
             .right_0()
-            .h(px(12.))
+            .h(spx(12.))
             .cursor_pointer()
             .group("music-progress")
             .child(canvas(move |b, _, _| track.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
@@ -201,9 +201,9 @@ impl Render for MusicBar {
                     .absolute()
                     .left_0()
                     .right_0()
-                    .top(px(5.))
-                    .h(px(2.))
-                    .group_hover("music-progress", |s| s.top(px(4.)).h(px(4.)))
+                    .top(spx(5.))
+                    .h(spx(2.))
+                    .group_hover("music-progress", |s| s.top(spx(4.)).h(spx(4.)))
                     .bg(p.border)
                     .child(div().h_full().w(relative(frac)).bg(p.accent)),
             )
@@ -225,15 +225,15 @@ impl Render for MusicBar {
             .items_center()
             .gap_1()
             .flex_none()
-            .child(button("music-prev", "skip-back", px(20.), p.text, cx).on_click(|_, window, cx| crate::ui::app::play_previous(window, cx)))
-            .child(button("music-play", if shown.paused { "play" } else { "pause" }, px(28.), p.text, cx).on_click(|_, _, cx| {
+            .child(button("music-prev", "skip-back", spx(20.), p.text, cx).on_click(|_, window, cx| crate::ui::app::play_previous(window, cx)))
+            .child(button("music-play", if shown.paused { "play" } else { "pause" }, spx(28.), p.text, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     p.toggle_pause(cx);
                     cx.notify();
                 })
             }))
             .child(
-                button("music-next", "skip-forward", px(20.), if shown.can_next { p.text } else { p.text3 }, cx)
+                button("music-next", "skip-forward", spx(20.), if shown.can_next { p.text } else { p.text3 }, cx)
                     .on_click(|_, window, cx| crate::ui::app::play_next(window, cx)),
             )
             .child(div().pl_2().text_xs().text_color(p.text2).child(format!("{} / {}", clock(shown.second as f64), clock(shown.duration as f64))));
@@ -255,13 +255,13 @@ impl Render for MusicBar {
                 let playlist = state(cx).playlist;
                 navigate(Route::Watch { id: open_id.clone(), playlist, start: None }, window, cx);
             })
-            .child(div().size(px(48.)).flex_none().rounded_md().overflow_hidden().bg(p.surface2).child(cover(&id, px(6.))))
+            .child(div().size(spx(48.)).flex_none().rounded_md().overflow_hidden().bg(p.surface2).child(cover(&id, spx(6.))))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .max_w(px(420.))
+                    .max_w(spx(420.))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(title))
                     .child(div().text_xs().text_color(p.text2).truncate().child(channel)),
             );
@@ -269,7 +269,7 @@ impl Render for MusicBar {
         let rating = crate::store::rating(&id);
         let rate = |button_id: &'static str, name: &'static str, value: i8| {
             let id = id.clone();
-            button(button_id, name, px(20.), if rating == value { p.accent } else { p.text2 }, cx).on_click(cx.listener(move |_, _, _, cx| {
+            button(button_id, name, spx(20.), if rating == value { p.accent } else { p.text2 }, cx).on_click(cx.listener(move |_, _, _, cx| {
                 crate::ui::pages::watch::set_rating(&id, if rating == value { 0 } else { value }, cx);
                 cx.notify();
             }))
@@ -289,28 +289,28 @@ impl Render for MusicBar {
             .items_center()
             .gap_1()
             .flex_none()
-            .child(button("music-loop", if shown.looping { "repeat-1" } else { "repeat" }, px(18.), if shown.looping { p.accent } else { p.text2 }, cx).on_click(|_, _, cx| {
+            .child(button("music-loop", if shown.looping { "repeat-1" } else { "repeat" }, spx(18.), if shown.looping { p.accent } else { p.text2 }, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     let l = !p.loop_video;
                     p.set_loop(l);
                     cx.notify();
                 })
             }))
-            .child(button("music-shuffle", "shuffle", px(18.), p.text2, cx).on_click(|_, _, cx| {
+            .child(button("music-shuffle", "shuffle", spx(18.), p.text2, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     if p.queue.len() > 1 {
                         p.shuffle_queue(cx);
                     }
                 })
             }))
-            .child(button("music-mute", if shown.muted { "volume-x" } else { "volume-2" }, px(18.), p.text2, cx).on_click(|_, _, cx| {
+            .child(button("music-mute", if shown.muted { "volume-x" } else { "volume-2" }, spx(18.), p.text2, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     p.toggle_mute();
                     cx.notify();
                 })
             }))
             // opens "Now playing", or goes back from it
-            .child(button("music-expand", if on_watch { "chevron-down" } else { "chevron-up" }, px(20.), p.text, cx).on_click(move |_, window, cx| {
+            .child(button("music-expand", if on_watch { "chevron-down" } else { "chevron-up" }, spx(20.), p.text, cx).on_click(move |_, window, cx| {
                 if on_watch {
                     crate::ui::app::go_back(window, cx);
                 } else {
@@ -318,14 +318,14 @@ impl Render for MusicBar {
                     navigate(Route::Watch { id: expand_id.clone(), playlist, start: None }, window, cx);
                 }
             }))
-            .child(button("music-exit", "x", px(16.), p.text3, cx).on_click(|_, _, cx| set(false, cx)));
+            .child(button("music-exit", "x", spx(16.), p.text3, cx).on_click(|_, _, cx| set(false, cx)));
 
         div()
             .id("music-bar")
             .relative()
             .flex_none()
             .w_full()
-            .h(px(BAR_HEIGHT))
+            .h(spx(BAR_HEIGHT))
             .px_4()
             .flex()
             .items_center()

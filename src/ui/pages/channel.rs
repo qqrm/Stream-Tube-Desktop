@@ -242,7 +242,7 @@ impl Render for ChannelPage {
         let p = pal(cx);
         let has_more = self.continuation.is_some();
         maybe_load_more(&self.scroll, &mut self.loading_more, has_more, cx, |this, cx| this.load_more(cx));
-        let width = content_width(cx).min(px(1284.));
+        let width = content_width(cx).min(spx(1284.));
         let d = match &self.data {
             Load::Loading => return page_scroll("ch-scroll", &self.scroll).child(spinner(cx)).into_any_element(),
             Load::Error(e) => return page_scroll("ch-scroll", &self.scroll).child(error_state(e, cx)).into_any_element(),
@@ -266,7 +266,7 @@ impl Render for ChannelPage {
                     .items_center()
                     .gap_6()
                     .py_2()
-                    .child(avatar(d.info.avatar.as_deref(), px(160.), &d.info.name, cx))
+                    .child(avatar(d.info.avatar.as_deref(), spx(160.), &d.info.name, cx))
                     .child(
                         div()
                             .flex()
@@ -296,7 +296,7 @@ impl Render for ChannelPage {
                                         .flex()
                                         .flex_col()
                                         .gap_1()
-                                        .max_w(px(700.))
+                                        .max_w(spx(700.))
                                         .child(div().text_sm().text_color(p.text2).child(if open || !long {
                                             rich_text("ch-about", desc.trim().to_string(), cx)
                                         } else {
@@ -385,7 +385,7 @@ impl Render for ChannelPage {
                 .flex()
                 .items_center()
                 .gap_2()
-                .w(px(220.))
+                .w(spx(220.))
                 .child(icon("search").size_4().text_color(p.text2))
                 .child(Input::new(&self.search).appearance(false).cleanable(true)),
         );

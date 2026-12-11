@@ -47,8 +47,8 @@ impl Render for DownloadsPage {
                         div()
                             .id(SharedString::from(format!("dlt-{id}")))
                             .flex_none()
-                            .w(px(160.))
-                            .h(px(90.))
+                            .w(spx(160.))
+                            .h(spx(90.))
                             .overflow_hidden()
                             .cursor_pointer()
                             .on_click(move |_, window, cx| navigate(Route::Watch { id: vid.clone(), playlist: None, start: None }, window, cx))
@@ -64,7 +64,7 @@ impl Render for DownloadsPage {
                             .child(selectable_text(SharedString::from(format!("dl-title-{id}")), j.video.title.clone()).text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate())
                             .child(selectable_text(SharedString::from(format!("dl-meta-{id}")), tf!("{0}, format {1}", j.video.channel_name, j.format)).text_xs().text_color(p.text2))
                             .when(running, |d| {
-                                d.child(div().w_full().h(px(4.)).rounded_full().bg(p.hover).child(div().h_full().rounded_full().w(relative(j.progress.clamp(0.0, 1.0))).bg(p.accent)))
+                                d.child(div().w_full().h(spx(4.)).rounded_full().bg(p.hover).child(div().h_full().rounded_full().w(relative(j.progress.clamp(0.0, 1.0))).bg(p.accent)))
                             })
                             .child(selectable_text(SharedString::from(format!("dl-status-{id}")), status).text_xs().text_color(color).truncate()),
                     )
@@ -85,7 +85,7 @@ impl Render for DownloadsPage {
         page_scroll("dl-scroll", &self.scroll).child(
             div().flex().justify_center().px_6().pt_6().pb_24().child(
                 div()
-                    .w(px(900.))
+                    .w(spx(900.))
                     .flex()
                     .flex_col()
                     .gap_4()

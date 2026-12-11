@@ -187,7 +187,7 @@ impl SearchPage {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(px(150.))
+            .min_w(spx(150.))
             .child(div().pb_3().mb_2().border_b_1().border_color(p.border).text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(t(title).to_uppercase()));
         for (label, v) in options {
             let v = *v;
@@ -234,8 +234,8 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let available = content_width(cx);
-        let width = available.min(px(1280.));
-        let thumb_w = if width < px(900.) { px(240.).min(width * 0.45) } else { px(360.) };
+        let width = available.min(spx(1280.));
+        let thumb_w = if width < spx(900.) { spx(240.).min(width * 0.45) } else { spx(360.) };
         let rows_changed = self.sync_rows(&store::settings_snapshot());
         let geometry = (available, window.rem_size());
         let resized = self.row_geometry != geometry;
@@ -306,7 +306,7 @@ impl Render for SearchPage {
                         .flex()
                         .flex_col()
                         .flex_1()
-                        .min_w(px(150.))
+                        .min_w(spx(150.))
                         .child(div().pb_3().mb_2().border_b_1().border_color(p.border).text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(t("FEATURES")))
                         .child(self.feature("Live", f.live, |f| f.live ^= true, cx))
                         .child(self.feature("4K", f.four_k, |f| f.four_k ^= true, cx))
@@ -351,7 +351,7 @@ impl Render for SearchPage {
                             .border_color(p.border)
                             .child(div().flex().items_center().gap_2().child(icon("zap").text_color(p.accent)).child(section_title("Shorts", cx)))
                             .child(div().flex().gap_4().overflow_hidden().children(
-                                indices.iter().filter_map(|&index| items[index].as_video()).map(|video| shorts_card(video, px(190.), cx)),
+                                indices.iter().filter_map(|&index| items[index].as_video()).map(|video| shorts_card(video, spx(190.), cx)),
                             ))
                             .into_any_element(),
                         SearchRow::Empty => empty_state("search-x", "No results found", t("Try different keywords or remove filters"), cx).into_any_element(),

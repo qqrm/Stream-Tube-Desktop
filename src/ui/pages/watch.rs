@@ -355,7 +355,7 @@ impl WatchPage {
         if chat.hidden {
             return Some(panel.into_any_element());
         }
-        let mut list = div().id("chat-list").h(px(440.)).overflow_y_scroll().track_scroll(&chat.scroll).flex().flex_col().gap_1().px_3().py_2();
+        let mut list = div().id("chat-list").h(spx(440.)).overflow_y_scroll().track_scroll(&chat.scroll).flex().flex_col().gap_1().px_3().py_2();
         if chat.messages.is_empty() {
             let status = chat.error.as_deref().unwrap_or("Loading chat…");
             list = list.child(div().py_6().flex().justify_center().text_sm().text_color(p.text2).child(translate(status).to_string()));
@@ -373,7 +373,7 @@ impl WatchPage {
                 .items_start()
                 .gap_2()
                 .py_1()
-                .child(avatar(m.author_photo.as_deref(), px(24.), &m.author, cx))
+                .child(avatar(m.author_photo.as_deref(), spx(24.), &m.author, cx))
                 .child(
                     div()
                         .flex_1()
@@ -770,7 +770,7 @@ impl WatchPage {
                                         ];
                                         open_menu(ev.position, items, window, cx);
                                     })
-                                    .child(avatar(w.channel.avatar.as_deref(), px(40.), &w.channel.name, cx))
+                                    .child(avatar(w.channel.avatar.as_deref(), spx(40.), &w.channel.name, cx))
                                     .child(
                                         div()
                                             .flex()
@@ -849,7 +849,7 @@ impl WatchPage {
                                             ),
                                     )
                                     .when_some(ratio, |d, r| {
-                                        d.child(div().mx_4().mt_1().h(px(2.)).rounded_full().bg(p.text3).child(div().h_full().w(relative(r)).bg(p.text)))
+                                        d.child(div().mx_4().mt_1().h(spx(2.)).rounded_full().bg(p.text3).child(div().h_full().w(relative(r)).bg(p.text)))
                                     }),
                             )
                             .child(pill("w-share", Some("share-2"), "Share", cx).on_click(move |_, _, cx| {
@@ -945,13 +945,13 @@ impl WatchPage {
                                 .flex()
                                 .flex_col()
                                 .flex_none()
-                                .w(px(160.))
+                                .w(spx(160.))
                                 .gap_1()
                                 .p_1()
                                 .rounded_lg()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.hover))
-                                .when_some(c.thumbnail.clone(), |d, th| d.child(img(SharedString::from(th)).w(px(152.)).h(px(86.)).rounded(radius)))
+                                .when_some(c.thumbnail.clone(), |d, th| d.child(img(SharedString::from(th)).w(spx(152.)).h(spx(86.)).rounded(radius)))
                                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).text_ellipsis().line_clamp(2).child(c.title.clone()))
                                 .child(div().text_xs().text_color(p.link).child(crate::api::json::format_duration(t as u64)))
                                 .on_click(move |_, window, cx| {
@@ -1105,10 +1105,10 @@ impl WatchPage {
             .flex()
             .gap_4()
             .child({
-                let a = avatar(c.author_avatar.as_deref(), px(if is_reply { 24. } else { 40. }), &c.author, cx).into_any_element();
+                let a = avatar(c.author_avatar.as_deref(), spx(if is_reply { 24. } else { 40. }), &c.author, cx).into_any_element();
                 if thread || (!is_reply && replies.is_some()) {
                     // the thread line starts under the avatar of an opened comment
-                    div().flex().flex_col().items_center().flex_none().child(a).child(div().flex_1().w(px(2.)).mt_1().bg(p.border)).into_any_element()
+                    div().flex().flex_col().items_center().flex_none().child(a).child(div().flex_1().w(spx(2.)).mt_1().bg(p.border)).into_any_element()
                 } else {
                     a
                 }
@@ -1410,7 +1410,7 @@ impl WatchPage {
         }
         let p = pal(cx);
         let radius = rems(0.375 * thumbnail_corner_scale());
-        let mut list = div().id("chapters-list").flex().flex_col().max_h(px(480.)).overflow_y_scroll().py_1();
+        let mut list = div().id("chapters-list").flex().flex_col().max_h(spx(480.)).overflow_y_scroll().py_1();
         for (i, c) in chapters.iter().enumerate() {
             let t = c.start;
             let active = current == Some(i);
@@ -1426,9 +1426,9 @@ impl WatchPage {
                     .when(active, |d| d.bg(p.hover))
                     .hover(move |s| s.bg(p.hover))
                     .child(match c.thumbnail.clone() {
-                        Some(th) => img(SharedString::from(th)).w(px(112.)).h(px(63.)).flex_none().rounded(radius).into_any_element(),
+                        Some(th) => img(SharedString::from(th)).w(spx(112.)).h(spx(63.)).flex_none().rounded(radius).into_any_element(),
                         None => div()
-                            .w(px(28.))
+                            .w(spx(28.))
                             .flex_none()
                             .text_sm()
                             .text_center()
@@ -1507,7 +1507,7 @@ impl WatchPage {
             .and_then(|w| w.playlist.as_ref().map(|p| p.title.clone()))
             .or(self.local_playlist.as_ref().map(|l| l.1.clone()))
             .unwrap_or_else(|| translate("Queue").into());
-        let mut list = div().id("queue-list").flex().flex_col().max_h(px(400.)).overflow_y_scroll().track_scroll(&self.queue_scroll);
+        let mut list = div().id("queue-list").flex().flex_col().max_h(spx(400.)).overflow_y_scroll().track_scroll(&self.queue_scroll);
         // Wait for the first layout pass before calling scroll_to_top_of_item;
         // GPUI only records overflow and bounds during prepaint, so an earlier
         // call is consumed without scrolling.
@@ -1635,13 +1635,13 @@ impl WatchPage {
                 .unwrap_or_else(|| (self.id.clone(), String::new(), String::new()));
             (id, title, channel, r.queue.clone(), r.queue_pos)
         };
-        let width = ui.content_width.max(px(320.));
+        let width = ui.content_width.max(spx(320.));
         // the page area: the window minus the top bar and the music bar
-        let height = (ui.viewport.height - px(56. + music::BAR_HEIGHT)).max(px(240.));
-        let two_col = width > px(900.);
-        let side_w = if two_col { px(440.) } else { width };
-        let art_w = if two_col { width - side_w - px(48.) } else { width };
-        let art_h = height - px(48. + 56. + 72.);
+        let height = (ui.viewport.height - spx(56. + music::BAR_HEIGHT)).max(spx(240.));
+        let two_col = width > spx(900.);
+        let side_w = if two_col { spx(440.) } else { width };
+        let art_w = if two_col { width - side_w - spx(48.) } else { width };
+        let art_h = height - spx(48. + 56. + 72.);
 
         let segment = |label: &'static str, video: bool| {
             let active = m.video == video;
@@ -1669,8 +1669,8 @@ impl WatchPage {
             let w = art_w.min(art_h * (16. / 9.));
             div().w(w).h(w * (9. / 16.)).rounded_xl().overflow_hidden().bg(black()).child(crate::ui::slot::player_slot(cx))
         } else {
-            let size = art_w.min(art_h).min(px(720.));
-            div().size(size).rounded_xl().overflow_hidden().bg(p.surface).shadow_2xl().child(music::cover(&id, px(12.)))
+            let size = art_w.min(art_h).min(spx(720.));
+            div().size(size).rounded_xl().overflow_hidden().bg(p.surface).shadow_2xl().child(music::cover(&id, spx(12.)))
         };
         let left = div()
             .flex()
@@ -1679,7 +1679,7 @@ impl WatchPage {
             .justify_center()
             .gap_5()
             .w(art_w)
-            .h(height - px(48.))
+            .h(height - spx(48.))
             .child(toggle)
             .child(art)
             .child(
@@ -1720,12 +1720,12 @@ impl WatchPage {
                         .child(
                             div()
                                 .relative()
-                                .size(px(48.))
+                                .size(spx(48.))
                                 .flex_none()
                                 .rounded_sm()
                                 .overflow_hidden()
                                 .bg(p.surface)
-                                .child(music::cover(&v.id, px(4.)))
+                                .child(music::cover(&v.id, spx(4.)))
                                 .when(current, |d| {
                                     d.child(div().absolute().inset_0().bg(hsla(0., 0., 0., 0.5)).flex().items_center().justify_center().child(icon("audio-lines").size_5().text_color(white())))
                                 }),
@@ -1752,7 +1752,7 @@ impl WatchPage {
             .flex()
             .flex_col()
             .w(side_w)
-            .h(height - px(48.))
+            .h(height - spx(48.))
             .flex_none()
             .child(
                 div()
@@ -1813,12 +1813,12 @@ impl WatchPage {
                         .child(translate("Autoplay"))
                         .child(
                             div()
-                                .w(px(36.))
-                                .h(px(14.))
+                                .w(spx(36.))
+                                .h(spx(14.))
                                 .rounded_full()
                                 .bg(if autoplay { p.text2 } else { p.hover })
                                 .relative()
-                                .child(div().absolute().top(px(-3.)).left(if autoplay { px(16.) } else { px(-2.) }).size(px(20.)).rounded_full().bg(if autoplay { p.text } else { p.text3 })),
+                                .child(div().absolute().top(spx(-3.)).left(if autoplay { spx(16.) } else { spx(-2.) }).size(spx(20.)).rounded_full().bg(if autoplay { p.text } else { p.text3 })),
                         )
                         .on_click(|_, _, cx| {
                             store::update_settings(|s| s.autoplay_next ^= true);
@@ -1865,7 +1865,7 @@ impl WatchPage {
                     .gap_2()
                     .py_2()
                     .child(div().flex().items_center().gap_2().child(icon("zap").text_color(p.accent)).child(div().font_weight(FontWeight::SEMIBOLD).child("Shorts")))
-                    .child(div().flex().gap_2().overflow_hidden().children(shorts.iter().take(3).map(|v| shorts_card(v, px(126.), cx)))),
+                    .child(div().flex().gap_2().overflow_hidden().children(shorts.iter().take(3).map(|v| shorts_card(v, spx(126.), cx)))),
             );
         }
         if self.related_more_loading {
@@ -1904,16 +1904,16 @@ impl Render for WatchPage {
             return self.render_now_playing(cx);
         }
         let vp = ui.viewport;
-        let avail = vp.width - px(48.);
-        let side_w = px(402.);
-        let two_col = avail > px(1000.);
+        let avail = vp.width - spx(48.);
+        let side_w = spx(402.);
+        let two_col = avail > spx(1000.);
         // the main column grows with the window, as long as the player still fits
         // below the top bar with the start of the title showing (#230)
-        let max_primary = ((vp.height - px(56. + 120.)) * (16. / 9.)).max(px(1280.));
-        let primary_w = if two_col { (avail - side_w - px(24.)).min(max_primary) } else { avail };
+        let max_primary = ((vp.height - spx(56. + 120.)) * (16. / 9.)).max(spx(1280.));
+        let primary_w = if two_col { (avail - side_w - spx(24.)).min(max_primary) } else { avail };
         let full_height = theater && settings.theater_full_height;
         let player_h = if theater {
-            (vp.width * (9. / 16.)).min(vp.height - px(56. + 120.))
+            (vp.width * (9. / 16.)).min(vp.height - spx(56. + 120.))
         } else {
             primary_w * (9. / 16.)
         };
@@ -1960,7 +1960,7 @@ impl Render for WatchPage {
             .when(!theater, |d| d.rounded_xl().overflow_hidden())
             .when(full_height, |d| d.w_full().h_full())
             .when_some(glow, |d, color| {
-                d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(90.), spread_radius: px(12.), inset: false }])
+                d.shadow(vec![BoxShadow { color, offset: point(spx(0.), spx(0.)), blur_radius: spx(90.), spread_radius: spx(12.), inset: false }])
             })
             .child(crate::ui::slot::player_slot(cx));
 
@@ -2037,23 +2037,25 @@ pub(crate) fn set_rating(id: &str, r: i8, cx: &mut App) {
 /// from the parent's avatar (`avatar` px wide) with a rounded elbow; the line runs
 /// on past every child but the last.
 pub(crate) fn thread_branch(child: AnyElement, last: bool, avatar: f32, line: Hsla) -> AnyElement {
-    let x = avatar / 2.0 - 1.0;
-    let indent = avatar + 16.0;
+    // `avatar` is the design size of the parent's avatar, like the ones handed to `avatar()`
+    let avatar: f32 = spx(avatar).into();
+    let x = avatar / 2.0 - f32::from(spx(1.0));
+    let indent = avatar + f32::from(spx(16.0));
     div()
         .relative()
         .pt_3()
         .pl(px(indent))
-        .when(!last, |d| d.child(div().absolute().left(px(x)).top_0().bottom_0().w(px(2.)).bg(line)))
+        .when(!last, |d| d.child(div().absolute().left(px(x)).top_0().bottom_0().w(spx(2.)).bg(line)))
         .child(
             div()
                 .absolute()
                 .left(px(x))
                 .top_0()
-                .w(px(indent - x - 4.0))
-                .h(px(24.))
+                .w(px(indent - x - f32::from(spx(4.0))))
+                .h(spx(24.))
                 .border_l_2()
                 .border_b_2()
-                .rounded_bl(px(12.))
+                .rounded_bl(spx(12.))
                 .border_color(line),
         )
         .child(child)
