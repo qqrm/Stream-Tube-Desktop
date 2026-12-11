@@ -1427,7 +1427,14 @@ impl AppView {
         let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
         let mut next_tab_id = 1u64;
-        for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
+        for r in pinned_routes {
+            if tabs.len() >= MAX_TABS.saturating_sub(1) {
+                break;
+            }
+            // first occurrence wins; later duplicates collapse into it
+            if tabs.iter().any(|t| Self::same_tab_route(&t.route, &r)) {
+                continue;
+            }
             tabs.push(Tab::new(next_tab_id, r, true));
             next_tab_id += 1;
         }
@@ -1436,6 +1443,18 @@ impl AppView {
         if independent_tab_playback { first.player = Some(p.clone()); }
         tabs.push(first);
         next_tab_id += 1;
+        // periodically unload tabs left inactive past the configured limit
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
+            let alive = this.update(cx, |this, cx| {
+                this.unload_idle_tabs(cx);
+                true
+            });
+            if !matches!(alive, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
         Self {
             tabs,
             active_tab,
@@ -2040,12 +2059,34 @@ impl AppView {
 
     // ───── tabs ─────
 
+    /// Tab identity for de-duplication: the same page, wherever it sits.
+    /// A watch tab is its video in its playlist context (the start time
+    /// doesn't make a new tab); everything else compares by route value.
+    fn same_tab_route(a: &Route, b: &Route) -> bool {
+        match (a, b) {
+            (Route::Watch { id: x, playlist: px, .. }, Route::Watch { id: y, playlist: py, .. }) => x == y && px == py,
+            _ => a == b,
+        }
+    }
+
     pub fn new_tab(&mut self, route: Route, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
         match &route {
             Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty() => return,
             _ => {}
         }
         cx.set_global(OpenMenu(None));
+        // already open: collapse into the existing tab (the first
+        // occurrence owns its position) instead of duplicating it
+        let existing = self.tabs.iter().enumerate().find_map(|(i, tab)| {
+            let r = if i == self.active_tab { &self.route } else { &tab.route };
+            Self::same_tab_route(r, &route).then_some(i)
+        });
+        if let Some(i) = existing {
+            if i != self.active_tab {
+                self.switch_tab(i, window, cx);
+            }
+            return;
+        }
         if self.tabs.len() >= MAX_TABS {
             toast(cx, tf!("You can have up to {0} tabs open", MAX_TABS));
             return;
@@ -2074,6 +2115,7 @@ impl AppView {
         self.drawer_open = false;
         // park the shown tab
         let cur = &mut self.tabs[self.active_tab];
+        cur.last_active = std::time::Instant::now();
         cur.route = self.route.clone();
         cur.page = Some(self.page.clone());
         cur.history = std::mem::take(&mut self.history);
@@ -2095,6 +2137,7 @@ impl AppView {
         // it can still stop that video
         // and show the other one
         self.active_tab = index;
+        self.tabs[index].last_active = std::time::Instant::now();
         if self.independent_tab_playback {
             self.activate_tab_player(index, cx);
         }
@@ -2180,6 +2223,83 @@ impl AppView {
                 tab.playback = Some((video.id.clone(), playback.queue.clone(), playback.queue_pos, playback.time));
             }
             player.update(cx, |p, cx| p.release_tab_engine(cx));
+        }
+    }
+
+    /// Unloads tabs left inactive past the configured limit: their built
+    /// pages (and history views) are dropped, the route stays, and coming
+    /// back rebuilds the page. Pinned tabs, the PiP owner, and tabs with
+    /// playback running are kept.
+    fn unload_idle_tabs(&mut self, cx: &mut Context<Self>) {
+        let limit_min = store::settings_snapshot().inactive_tab_unload_min;
+        if limit_min == 0 {
+            return;
+        }
+        let limit = std::time::Duration::from_secs(limit_min as u64 * 60);
+        let now = std::time::Instant::now();
+        let pip_owner = crate::ui::pip::owner(cx);
+        let mut changed = false;
+        for i in 0..self.tabs.len() {
+            if i == self.active_tab {
+                continue;
+            }
+            let (route, own_player) = {
+                let tab = &self.tabs[i];
+                if tab.pinned || tab.page.is_none() {
+                    continue;
+                }
+                if now.duration_since(tab.last_active) < limit {
+                    continue;
+                }
+                (tab.route.clone(), tab.player.clone())
+            };
+            // snapshot playback and release a paused own engine; a tab that
+            // is playing (its own player, or the shared one in the mini
+            // player) stays loaded
+            let mut skip = false;
+            let snapshot = |pl: &Player| -> Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)> {
+                let id = match &route {
+                    Route::Watch { id, .. } => id.clone(),
+                    _ => return None,
+                };
+                pl.video.as_ref().filter(|v| v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time))
+            };
+            if let Some(own) = &own_player {
+                if pip_owner.as_ref() == Some(own) {
+                    continue;
+                }
+                let pl = own.read(cx);
+                if !pl.paused && pl.video.is_some() {
+                    skip = true;
+                } else if pl.has_engine() {
+                    let snap = snapshot(pl);
+                    if let Some(snap) = snap {
+                        self.tabs[i].playback = Some(snap);
+                    }
+                    own.update(cx, |p, cx| p.release_tab_engine(cx));
+                }
+            } else if !self.independent_tab_playback {
+                let shared = player(cx);
+                let pl = shared.read(cx);
+                let playing_this = !pl.paused
+                    && matches!(&route, Route::Watch { id, .. } if pl.video.as_ref().is_some_and(|v| &v.id == id));
+                if playing_this {
+                    skip = true;
+                } else if let Some(snap) = snapshot(pl) {
+                    self.tabs[i].playback = Some(snap);
+                }
+            }
+            if skip {
+                continue;
+            }
+            let tab = &mut self.tabs[i];
+            tab.page = None;
+            tab.history.clear();
+            tab.forward.clear();
+            changed = true;
+        }
+        if changed {
+            cx.notify();
         }
     }
 
