@@ -389,6 +389,14 @@ pub fn settings_snapshot() -> Arc<Settings> {
     settings_lock().read().clone()
 }
 
+/// Sets the interface size for a test without touching the profile on disk.
+#[cfg(test)]
+pub(crate) fn set_ui_scale_for_test(scale: f32) {
+    let mut s = (*settings_snapshot()).clone();
+    s.ui_scale = scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+    *settings_lock().write() = Arc::new(s);
+}
+
 static HISTORY_RECORDING_REVISION: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn history_recording_revision() -> Option<u64> {

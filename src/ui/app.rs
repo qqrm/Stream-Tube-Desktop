@@ -4298,6 +4298,7 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
             .child(
                 div()
                     .id(SharedString::from(format!("pm-{i}")))
+                    .debug_selector(move || format!("pm-{i}"))
                     .flex()
                     .items_center()
                     .h(spx(40.))
@@ -4307,9 +4308,17 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text)
                     .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                    .child(div().w(spx(44.)).flex_none().flex().justify_center().child(icon(it.icon).size(spx(20.)).text_color(text)))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("pm-{i}-icon"))
+                            .w(spx(44.))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .child(icon(it.icon).size(spx(20.)).text_color(text)),
+                    )
                     .child(div().flex_1().pr_4().child(it.label.clone()))
-                    .when_some(it.checked, |d, on| d.child(menu_checkbox(on)))
+                    .when_some(it.checked, move |d, on| d.child(menu_checkbox(on).debug_selector(move || format!("pm-{i}-check"))))
                     .on_click(move |_, window, cx| {
                         cx.set_global(OpenMenu(None));
                         act(window, cx);
@@ -4321,6 +4330,7 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
         anchored().position(pos).snap_to_window_with_margin(spx(8.)).child(
             div()
                 .id("ctx-menu")
+                .debug_selector(|| "player-menu".to_string())
                 .occlude()
                 .w(spx(270.))
                 .py_2()
@@ -4339,7 +4349,7 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>) -> AnyElement {
 }
 
 /// youtube.com's on/off checkbox in its menus: a small pill with a knob.
-fn menu_checkbox(on: bool) -> impl IntoElement {
+fn menu_checkbox(on: bool) -> Div {
     div()
         .flex_none()
         .w(spx(34.))
@@ -4358,4 +4368,65 @@ fn menu_checkbox(on: bool) -> impl IntoElement {
                 .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
                 .shadow_sm(),
         )
+}
+
+#[cfg(test)]
+mod scale_tests {
+    // no `use super::*`: it would also bring GPUI's `test` macro into scope and
+    // `#[gpui::test]` expands to `#[test]`, which then recurses into itself
+    use gpui_kit::prelude::*;
+    use gpui_kit::{TestAppContext, Window, div, point, px};
+
+    use crate::store;
+
+    use super::{MenuItem, player_menu};
+
+    struct MenuHarness;
+
+    impl Render for MenuHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let items = vec![
+                MenuItem::new("copy", "Copy", |_, _| {}),
+                MenuItem::new("bookmark", "Save", |_, _| {}).checked(true),
+            ];
+            div().size_full().child(player_menu(point(px(10.), px(10.)), items))
+        }
+    }
+
+    /// Lays the menu out in a fresh headless window and returns the widths and
+    /// heights the tests pin: menu width, row height, icon cell width, checkbox.
+    fn menu_sizes(cx: &mut TestAppContext) -> (f32, f32, f32, (f32, f32)) {
+        let (_, mut cx) = cx.add_window_view(|_, _| MenuHarness);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        let menu = cx.debug_bounds("player-menu").expect("menu laid out");
+        let row = cx.debug_bounds("pm-0").expect("row laid out");
+        let icon = cx.debug_bounds("pm-0-icon").expect("icon cell laid out");
+        let check = cx.debug_bounds("pm-1-check").expect("checkbox laid out");
+        (menu.size.width.into(), row.size.height.into(), icon.size.width.into(), (check.size.width.into(), check.size.height.into()))
+    }
+
+    /// A context menu is drawn with explicit pixel sizes, so it used to stay huge
+    /// when the interface size shrank the rest of the UI. Every fixed size in it
+    /// must follow the setting.
+    ///
+    /// GPUI records element bounds only in debug builds with `test-support`, so a
+    /// release test run (as the CI workflows do) has nothing to measure and marks
+    /// this ignored instead of failing or silently passing.
+    #[cfg_attr(not(debug_assertions), ignore)]
+    #[gpui::test]
+    fn player_menu_follows_the_interface_size(cx: &mut TestAppContext) {
+        for scale in [0.5f32, 1.0, 1.5] {
+            store::set_ui_scale_for_test(scale);
+            let (menu_w, row_h, icon_w, (check_w, check_h)) = menu_sizes(cx);
+            assert_eq!(menu_w, 270.0 * scale, "menu width at {scale}");
+            assert_eq!(row_h, 40.0 * scale, "row height at {scale}");
+            assert_eq!(icon_w, 44.0 * scale, "icon cell width at {scale}");
+            assert_eq!(check_w, 34.0 * scale, "checkbox width at {scale}");
+            assert_eq!(check_h, 14.0 * scale, "checkbox height at {scale}");
+        }
+        store::set_ui_scale_for_test(1.0);
+    }
 }
