@@ -117,6 +117,27 @@ impl WatchPage {
                         cx.notify();
                     }
                 }
+                PlayerEvent::ImmersiveChanged => {
+                    if store::settings_snapshot().idle_expand {
+                        cx.notify();
+                        // bounded redraw ticker for the 350ms stretch tween;
+                        // a persistent GPUI animation would keep requesting
+                        // frames (and full re-renders) indefinitely
+                        cx.spawn(async move |this, cx| {
+                            for _ in 0..22 {
+                                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                                let alive = this.update(cx, |this, cx| {
+                                    cx.notify();
+                                    true
+                                });
+                                if !matches!(alive, Ok(true)) {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
+                    }
+                }
                 // Re-rendering the page lays out every comment, queue row and related
                 // video again, so only do it when the glow is actually shown (#307, #332)
                 PlayerEvent::Ambient => {
@@ -550,7 +571,6 @@ impl WatchPage {
                                 cx.notify();
                             }
                         });
-                        let comments_token = w.comments_token.clone();
                         let has_chat = w.live_chat.is_some();
                         if let (Some(pid), Some(list)) = (this.playlist_id.clone(), w.playlist.as_ref()) {
                             crate::ui::music::note_playlist_title(&pid, &list.title, cx);
@@ -560,11 +580,8 @@ impl WatchPage {
                         if has_chat {
                             this.start_chat(cx);
                         }
-                        if !s.hide_comments {
-                            if let Some(t) = comments_token {
-                                this.load_comments(t, false, cx);
-                            }
-                        }
+                        // the first comments page loads lazily in render,
+                        // once the user scrolled down to it (see below)
                     }
                     Err(e) => this.info = Load::Error(e.to_string()),
                 }
@@ -661,6 +678,15 @@ impl WatchPage {
     }
 
     fn load_comments(&mut self, token: String, append: bool, cx: &mut Context<Self>) {
+        if store::settings_snapshot().hide_comments {
+            // hidden comments are neither fetched nor kept in memory
+            if !append {
+                self.comments_generation += 1;
+            }
+            self.comments = None;
+            self.comments_more_loading = false;
+            return;
+        }
         if !append {
             self.comments_generation += 1;
             self.comments = Some(Load::Loading);
@@ -670,6 +696,11 @@ impl WatchPage {
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.comments_generation != generation { return; }
+                if store::settings_snapshot().hide_comments {
+                    this.comments = None;
+                    this.comments_more_loading = false;
+                    return;
+                }
                 this.comments_more_loading = false;
                 match (res, append) {
                     (Ok(page), true) => {
@@ -1318,7 +1349,16 @@ impl WatchPage {
     fn render_comments(&mut self, w: &WatchInfo, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         if store::settings_snapshot().hide_comments {
-            return div().into_any_element();
+            // not fetched, not kept — but say so, or the empty spot below
+            // the description looks like the comments simply never load
+            self.comments = None;
+            self.comments_more_loading = false;
+            return div()
+                .py_4()
+                .text_sm()
+                .text_color(p.text2)
+                .child(translate("Comments are hidden. Turn off Hide comments in Settings to show them."))
+                .into_any_element();
         }
         let Some(state) = &self.comments else {
             return div().py_4().text_sm().text_color(p.text2).child(if w.comments_token.is_none() { translate("Comments are turned off.") } else { "" }).into_any_element();
@@ -2099,6 +2139,58 @@ impl Render for WatchPage {
         } else {
             primary_w * (9. / 16.)
         };
+        // lazy first comments page: don't fetch (or keep) comments until the
+        // user scrolled past the player down to where they start; on short
+        // pages they are on screen already and load at once
+        if !settings.hide_comments && self.comments.is_none() {
+            let tok = self.info.ready().and_then(|w| w.comments_token.clone());
+            if let Some(tok) = tok {
+                if scroll_past(&self.scroll, f32::from(player_h)) {
+                    if crate::perf::on() {
+                        eprintln!("[comments] lazy first load (scrolled past player)");
+                    }
+                    self.load_comments(tok, false, cx);
+                }
+            }
+        }
+        // idle auto-expand: the controls hid while playing (see the player
+        // view's poke timer), so stretch the video over the whole window;
+        // entering animates from the normal player box, leaving (pointer
+        // activity or pause) restores the page layout at once
+        let immersive = {
+            let pl = crate::player::controller::player(cx).read(cx);
+            settings.idle_expand
+                && !theater
+                && !ui.fullscreen
+                && !ui.windowed
+                && !ui.shorts
+                && pl.immersive
+                && !pl.paused
+                && !pl.audio_only
+                && pl.error.is_none()
+                && pl.video.is_some()
+        };
+        if immersive {
+            let (nw, nh) = (f32::from(primary_w), f32::from(player_h));
+            let (fw, fh) = (f32::from(vp.width) - 48., (f32::from(vp.height) - 80.).max(nh));
+            let nx = if two_col {
+                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(24.)
+            } else {
+                24.
+            };
+            let since = crate::player::controller::player(cx).read(cx).immersive_since;
+            let raw_t = since.map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.)).unwrap_or(1.);
+            let t = ease_out_quint()(raw_t);
+            let enter = div()
+                .ml(px(nx + (24. - nx) * t))
+                .mt(px(24.))
+                .w(px(nw + (fw - nw) * t))
+                .h(px(nh + (fh - nh) * t))
+                .flex_none()
+                .bg(black())
+                .child(crate::ui::slot::player_slot(cx));
+            return page_scroll("watch-scroll", &self.scroll).child(enter).into_any_element();
+        }
         let info = match &self.info {
             Load::Ready(w) => Some(w.clone()),
             _ => None,

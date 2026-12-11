@@ -28,6 +28,8 @@ pub enum PlayerEvent {
     Ended,
     Loaded,
     PlaybackReadyChanged,
+    /// idle auto-expand (the watch page layout) turned on or off
+    ImmersiveChanged,
     /// average colour of the picture changed (ambient mode)
     Ambient,
     QueueChanged,
@@ -80,6 +82,13 @@ pub struct Player {
     pub time: f64,
     pub duration: f64,
     pub paused: bool,
+    /// idle auto-expand is on: the watch page stretches the video over the
+    /// window (driven by the player view's poke timer, see `idle_expand`)
+    pub immersive: bool,
+    /// bumped on every expand, so the stretch animation replays
+    pub immersive_serial: u64,
+    /// when the current expand started (the stretch tween runs from here)
+    pub immersive_since: Option<std::time::Instant>,
     pub buffering: bool,
     pub seeking: bool,
     cache_time: f64,
@@ -303,6 +312,9 @@ impl Player {
             time: 0.0,
             duration: 0.0,
             paused: true,
+            immersive: false,
+            immersive_serial: 0,
+            immersive_since: None,
             buffering: false,
             seeking: false,
             cache_time: 0.0,
@@ -1199,6 +1211,8 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        self.immersive = false;
+        self.immersive_since = None;
         self.remember_played(&video);
         self.autoplay_next = None;
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));

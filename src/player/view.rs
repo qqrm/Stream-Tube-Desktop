@@ -353,12 +353,29 @@ pub struct PlayerView {
     hover_annotation: Option<String>,
     /// whether the controls were showing at the last render (see `render`)
     controls_shown: bool,
+    /// idle auto-expand as last applied by this view (mirrors the controller)
+    immersive_shown: bool,
+    /// last always-on-top state this view applied to the main window
+    on_top_applied: bool,
     _sub: Subscription,
 }
 
 impl PlayerView {
     pub fn new(player: Entity<Player>, mini: bool, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&player, |_, _, cx| cx.notify());
+        let sub = cx.observe(&player, |this, pl_ent, cx| {
+            // pausing (space, media keys) restores the page layout at once
+            if pl_ent.read(cx).paused && this.immersive_shown && !this.mini {
+                this.immersive_shown = false;
+                this.player.update(cx, |p, cx| {
+                    if p.immersive {
+                        p.immersive = false;
+                                p.immersive_since = None;
+                        cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
+                    }
+                });
+            }
+            cx.notify();
+        });
         Self {
             stats_tick: None,
             player,
@@ -385,11 +402,24 @@ impl PlayerView {
             area: Rc::new(Cell::new(Bounds::default())),
             hover_annotation: None,
             controls_shown: true,
+            immersive_shown: false,
+            on_top_applied: false,
             _sub: sub,
         }
     }
 
     fn poke(&mut self, cx: &mut Context<Self>) {
+        // any pointer activity brings the page layout back from idle auto-expand
+        if self.immersive_shown {
+            self.immersive_shown = false;
+            self.player.update(cx, |p, cx| {
+                if p.immersive {
+                    p.immersive = false;
+                                p.immersive_since = None;
+                    cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
+                }
+            });
+        }
         let hide = Duration::from_millis(store::settings_snapshot().controls_hide_ms.max(800));
         self.show_until = Instant::now() + hide;
         cx.notify();
@@ -403,6 +433,40 @@ impl PlayerView {
                     let paused = v.player.read(cx).paused;
                     if v.hovering && !v.mini && !v.controls_visible(paused) {
                         cx.hide_cursor_until_mouse_moves();
+                    }
+                    // controls hid after the idle timeout: stretch the video
+                    // over the window (main player only, while playing)
+                    let enter = {
+                        let s = store::settings_snapshot();
+                        let ui = *cx.global::<crate::ui::app::UiState>();
+                        let pl = v.player.read(cx);
+                        s.idle_expand
+                            && !s.theater_mode
+                            && !ui.fullscreen
+                            && !ui.windowed
+                            && !ui.shorts
+                            && !pl.paused
+                            && !pl.audio_only
+                            && pl.error.is_none()
+                            && pl.video.is_some()
+                    };
+                    if enter
+                        && !v.mini
+                        && !v.pip
+                        && v.hovering
+                        && v.menu.is_none()
+                        && v.drag_seek.is_none()
+                        && !v.immersive_shown
+                    {
+                        v.immersive_shown = true;
+                        v.player.update(cx, |p, cx| {
+                            if !p.immersive {
+                                p.immersive = true;
+                                p.immersive_serial += 1;
+                                p.immersive_since = Some(std::time::Instant::now());
+                                cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
+                            }
+                        });
                     }
                     cx.notify();
                 }
@@ -498,6 +562,77 @@ pub(crate) fn mini_player_radius() -> Rems {
     rems(0.75 * crate::ui::thumbnail_corner_scale())
 }
 
+impl Drop for PlayerView {
+    fn drop(&mut self) {
+        // never leave the main window stuck above others behind our back
+        if self.on_top_applied {
+            set_main_window_on_top(false);
+        }
+    }
+}
+
+/// Puts this process's browser window above (or back below) other windows.
+/// GPUI has no always-on-top API in this build, so on Windows the window is
+/// found by enumerating our own top-level windows (the PiP tool window is
+/// skipped: it is topmost on its own). Other platforms: no-op for now.
+fn set_main_window_on_top(on: bool) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicIsize, Ordering};
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn EnumWindows(cb: Option<unsafe extern "system" fn(isize, isize) -> i32>, lparam: isize) -> i32;
+            fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+            fn IsWindowVisible(hwnd: isize) -> i32;
+            fn GetWindowLongPtrW(hwnd: isize, idx: i32) -> isize;
+            fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        }
+        static FOUND: AtomicIsize = AtomicIsize::new(0);
+        unsafe extern "system" fn find_cb(hwnd: isize, _lparam: isize) -> i32 {
+            if FOUND.load(Ordering::SeqCst) != 0 {
+                return 0;
+            }
+            let mut pid: u32 = 0;
+            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            if pid != std::process::id() || unsafe { IsWindowVisible(hwnd) } == 0 {
+                return 1;
+            }
+            const GWL_EXSTYLE: i32 = -20;
+            const WS_EX_TOOLWINDOW: isize = 0x80;
+            if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW != 0 {
+                return 1;
+            }
+            FOUND.store(hwnd, Ordering::SeqCst);
+            0
+        }
+        FOUND.store(0, Ordering::SeqCst);
+        unsafe { EnumWindows(Some(find_cb), 0) };
+        let hwnd = FOUND.load(Ordering::SeqCst);
+        if hwnd != 0 {
+            const HWND_TOPMOST: isize = -1;
+            const HWND_NOTOPMOST: isize = -2;
+            const SWP_NOMOVE: u32 = 0x0002;
+            const SWP_NOSIZE: u32 = 0x0001;
+            const SWP_NOACTIVATE: u32 = 0x0010;
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+    }
+}
+
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::add(&crate::perf::VIEW_RENDERS, 1);
@@ -514,6 +649,18 @@ impl Render for PlayerView {
             cx.hide_cursor_until_mouse_moves();
         }
         self.controls_shown = shown;
+        // idle auto-expand mirrors the controller (its exits happen in poke
+        // on pointer activity, in the observer below on pause, and in the
+        // hover-leave handler)
+        self.immersive_shown = pl.immersive;
+        let has_video = pl.video.is_some();
+        // keep the main window above others during playback when asked;
+        // pausing releases it (the PiP popup window is topmost on its own)
+        let on_top = store::settings_snapshot().on_top_while_playing && !paused && !pip && has_video;
+        if on_top != self.on_top_applied {
+            self.on_top_applied = on_top;
+            set_main_window_on_top(on_top);
+        }
         let time = self.drag_seek.map(|f| f as f64 * pl.duration).unwrap_or(pl.time);
         let duration = pl.duration;
         let frame = pl.frame.clone();
@@ -684,6 +831,17 @@ impl Render for PlayerView {
                 if !*h {
                     this.hover_frac = None;
                     this.finish_pointer_press(cx);
+                    // pointer left the player: restore the page layout
+                    if this.immersive_shown && !this.mini {
+                        this.immersive_shown = false;
+                        this.player.update(cx, |p, cx| {
+                            if p.immersive {
+                                p.immersive = false;
+                                p.immersive_since = None;
+                                cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
+                            }
+                        });
+                    }
                 }
                 cx.notify();
             }))
