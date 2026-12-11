@@ -57,6 +57,8 @@ pub struct UiState {
     /// fullscreen layout inside the window, without OS fullscreen
     pub windowed: bool,
     pub sidebar_open: bool,
+    /// the collapsed sidebar is expanded because the pointer is over it
+    pub sidebar_hover: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
@@ -1797,17 +1799,23 @@ impl AppView {
     }
 
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // vertical tabs live in the sidebar instead (the watch page hides it)
+        if store::settings_snapshot().vertical_tabs && !matches!(self.route, Route::Watch { .. }) {
+            return None;
+        }
         if self.tabs.len() < 2 && !store::settings_snapshot().always_show_tab_bar {
             return None;
         }
         let p = pal(cx);
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let m = move |v: f32| px(v * scale);
         let mut strip = div()
             .id("tabs")
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(38.))
+            .h(m(38.).max(px(28.)))
             .px_3()
             .bg(p.bg)
             .border_b_1()
@@ -1826,10 +1834,10 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h(m(30.).max(px(22.)))
                     .pl_3()
                     .pr_1()
-                    .w(if pinned { px(160.) } else { px(200.) })
+                    .w(if pinned { m(160.).max(px(80.)) } else { m(200.).max(px(90.)) })
                     .rounded_lg()
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.surface2))
@@ -1940,6 +1948,162 @@ impl AppView {
                 .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
         );
         Some(strip.into_any_element())
+    }
+
+    /// The tab list stacked in the sidebar (vertical tabs). `compact` draws the
+    /// icon-only list used when the sidebar is a rail.
+    fn render_vertical_tabs(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let m = move |v: f32| px(v * scale);
+        let mut col = div().id("vtabs").flex().flex_col().flex_none().gap_1().pb_1();
+        for i in 0..self.tabs.len() {
+            let active = i == self.active_tab;
+            let pinned = self.tabs[i].pinned;
+            let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
+            let id = self.tabs[i].id;
+            let label = Self::tab_label(&route, cx);
+            if compact {
+                col = col.child(
+                    div()
+                        .id(("vtab", id))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(m(34.).max(px(24.)))
+                        .w_full()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .when(active, |d| d.bg(p.surface2))
+                        .when(!active, |d| d.hover(|d| d.bg(p.hover)))
+                        .child(icon(Self::tab_icon(&route)).size_4().text_color(if active { p.accent } else { p.text2 }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                this.switch_tab(i, window, cx);
+                            }
+                        })),
+                );
+                continue;
+            }
+            col = col.child(
+                div()
+                    .id(("vtab", id))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .h(m(34.).max(px(24.)))
+                    .w_full()
+                    .px_2()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(p.surface2))
+                    .when(!active, |d| d.hover(|d| d.bg(p.hover)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                            this.switch_tab(i, window, cx);
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                this.close_tab(i, window, cx);
+                            }
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let can_close = !pinned && this.tabs.len() > 1;
+                            let mut items = vec![MenuItem::new(
+                                "pin",
+                                t(if pinned { "Unpin tab" } else { "Pin tab" }),
+                                move |_, cx| {
+                                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                        app.update(cx, |a, cx| {
+                                            if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
+                                                a.toggle_pin_tab(idx, cx);
+                                            }
+                                        });
+                                    }
+                                },
+                            )];
+                            if can_close {
+                                items.push(MenuItem::new("x", t("Close tab"), move |window, cx| {
+                                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                        app.update(cx, |a, cx| {
+                                            if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
+                                                a.close_tab(idx, window, cx);
+                                            }
+                                        });
+                                    }
+                                }));
+                            }
+                            open_menu(ev.position, items, window, cx);
+                        }),
+                    )
+                    .child(icon(Self::tab_icon(&route)).size_4().text_color(if active { p.accent } else { p.text2 }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_sm()
+                            .text_color(if active { p.text } else { p.text2 })
+                            .child(label),
+                    )
+                    .when(pinned, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(22.))
+                                .child(icon("pin").size_3p5().text_color(p.accent)),
+                        )
+                    })
+                    .when(!pinned, |d| {
+                        d.child(
+                            div()
+                                .id(("vtab-close", id))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(22.))
+                                .rounded_md()
+                                .hover(|d| d.bg(p.hover))
+                                .child(icon("x").size_3p5().text_color(p.text2))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                        this.close_tab(i, window, cx);
+                                    }
+                                })),
+                        )
+                    }),
+            );
+        }
+        col = col.child(
+            div()
+                .id("vtab-new")
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(m(30.).max(px(22.)))
+                .w_full()
+                .rounded_lg()
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .child(icon("plus").size_4().text_color(p.text2))
+                .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+        );
+        col.into_any_element()
     }
 
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2696,7 +2860,9 @@ impl AppView {
                         if matches!(this.route, Route::Watch { .. }) {
                             this.drawer_open ^= true;
                         } else {
-                            cx.global_mut::<UiState>().sidebar_open ^= true;
+                            let ui = cx.global_mut::<UiState>();
+                            ui.sidebar_open ^= true;
+                            ui.sidebar_hover = false;
                         }
                         cx.refresh_windows();
                     })))
@@ -2936,7 +3102,11 @@ impl AppView {
         let route = self.route.clone();
         let is_watch = matches!(route, Route::Watch { .. });
         let s = store::settings_snapshot();
-        if !ui.sidebar_open && !is_watch {
+        let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let m = move |v: f32| px(v * scale);
+        let hovered = s.sidebar_hover && ui.sidebar_hover;
+        let expanded = ui.sidebar_open || hovered;
+        if !expanded && !is_watch {
             // compact rail
             let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
                 div()
@@ -2953,23 +3123,40 @@ impl AppView {
                     .when(active, |d| d.bg(p.chip))
                     .hover(move |s| s.bg(p.hover))
                     .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
-                    .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(label))
+                    .child(div().w_full().truncate().text_center().text_size(m(10.).max(px(8.))).text_color(p.text).child(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.go(r.clone(), window, cx)))
             };
-            return div()
+            let mut rail_col = div()
+                .id("sidebar-rail")
                 .flex()
                 .flex_col()
                 .flex_none()
                 .gap_1()
-                .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                .w(m(COLLAPSED_SIDEBAR_WIDTH).max(px(52.)))
                 .px_1()
-                .pt_1()
+                .pt_1();
+            if s.vertical_tabs {
+                rail_col = rail_col
+                    .child(self.render_vertical_tabs(true, cx))
+                    .child(div().mx_2().my_2().h(px(1.)).bg(p.border));
+            }
+            rail_col = rail_col
                 .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
                 .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
                 .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
-                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
-                .into_any_element();
+                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
+            if s.sidebar_hover {
+                return div()
+                    .id("sidebar-hover-zone")
+                    .flex()
+                    .flex_none()
+                    .h_full()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_sidebar_hover(*hovered, cx)))
+                    .child(rail_col)
+                    .into_any_element();
+            }
+            return div().id("sidebar-hover-zone").flex().flex_none().h_full().child(rail_col).into_any_element();
         }
         // one row: icon (or avatar) + label, YouTube-like density
         let row = |id: SharedString, lead: AnyElement, label: String, active: bool| {
@@ -2980,14 +3167,14 @@ impl AppView {
                 .items_center()
                 .gap_5()
                 .px_3()
-                .h(px(38.))
+                .h(m(38.).max(px(26.)))
                 .rounded_lg()
                 .cursor_pointer()
                 .text_sm()
                 .text_color(p.text)
                 .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
                 .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                .child(div().flex().flex_none().items_center().justify_center().size(m(24.).max(px(16.))).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
         let ic = |name: &str, active: bool| -> AnyElement {
@@ -3017,18 +3204,22 @@ impl AppView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(232.))
+            .w(m(232.).max(px(150.)))
             .h_full()
             .px_2()
             .pt_1()
             .pb_4()
-            .overflow_y_scroll()
+            .overflow_y_scroll();
+        if s.vertical_tabs {
+            col = col.child(self.render_vertical_tabs(false, cx)).child(div().mx_1().my_2().h(px(1.)).bg(p.border));
+        }
+        col = col
             .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
             .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
             .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
             .child(sep())
             .child(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(px(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)).on_click(
+                heading("You").id("s-you").cursor_pointer().rounded_lg().h(m(38.).max(px(26.))).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)).on_click(
                     cx.listener(|this, _, window, cx| this.go(Route::Library, window, cx)),
                 ),
             )
@@ -3120,7 +3311,25 @@ impl AppView {
         col = col
             .child(sep())
             .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, cx));
-        col.into_any_element()
+        if s.sidebar_hover && !ui.sidebar_open {
+            return div()
+                .id("sidebar-hover-zone")
+                .flex()
+                .flex_none()
+                .h_full()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_sidebar_hover(*hovered, cx)))
+                .child(col)
+                .into_any_element();
+        }
+        div().id("sidebar-hover-zone").flex().flex_none().h_full().child(col).into_any_element()
+    }
+
+    fn set_sidebar_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<UiState>();
+        if ui.sidebar_hover != hovered {
+            ui.sidebar_hover = hovered;
+            cx.notify();
+        }
     }
 
     /// The sidebar as a slide-over on the watch page.
