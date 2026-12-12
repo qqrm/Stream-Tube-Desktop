@@ -443,8 +443,10 @@ impl PlayerView {
                             && !ui.windowed
                             && !ui.shorts
                             && !pl.paused
+                            && !pl.eof
                             && !pl.audio_only
                             && pl.error.is_none()
+                            && pl.init_error.is_none()
                             && pl.video.is_some()
                     };
                     if enter
