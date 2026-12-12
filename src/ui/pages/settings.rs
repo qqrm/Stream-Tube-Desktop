@@ -794,6 +794,12 @@ impl SettingsPage {
                     "favorites" => "Favorites",
                     "liked" => "Liked videos",
                     "downloads" => "Downloads",
+                    "tb-back" => "Back button",
+                    "tb-forward" => "Forward button",
+                    "tb-refresh" => "Refresh button",
+                    "tb-search" => "Search box",
+                    "tb-downloads" => "Downloads button (top bar)",
+                    "tb-settings" => "Settings button (top bar)",
                     _ => "Item",
                 };
                 row(label, "", pill(format!("unhide-{key}"), Some("eye"), "Show", cx).on_click(move |_, _, cx| {

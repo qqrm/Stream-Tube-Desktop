@@ -1699,7 +1699,7 @@ impl AppView {
             }
         })
         .detach();
-        Self {
+        let mut this = Self {
             tabs,
             active_tab,
             next_tab_id,
@@ -1746,7 +1746,11 @@ impl AppView {
             dl_panel: false,
             space_down: false,
             _subs: subs,
-        }
+        };
+        // Warm the sidebar cache now: the first panel slide-in would
+        // otherwise pay the playlists/subscriptions DB reads mid-animation.
+        this.sidebar_data();
+        this
     }
 
     fn sign_in_pending(&self, attempt: u64) -> bool {
@@ -2608,10 +2612,16 @@ impl AppView {
         }
     }
 
-    pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.len() < 2 || index >= self.tabs.len() || self.tabs[index].pinned {
+    pub fn close_tab(&mut self, index: usize, allow_pinned: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() < 2 || index >= self.tabs.len() || (self.tabs[index].pinned && !allow_pinned) {
             return;
         }
+        let was_active = index == self.active_tab;
+        let closed_is_subs = if was_active {
+            matches!(self.route, Route::Subscriptions)
+        } else {
+            matches!(self.tabs[index].route, Route::Subscriptions)
+        };
         if index == self.active_tab {
             // show the neighbour first, then drop this one
             let to = if index + 1 < self.tabs.len() { index + 1 } else { index - 1 };
@@ -2643,6 +2653,11 @@ impl AppView {
         }
         if index < self.active_tab {
             self.active_tab -= 1;
+        }
+        // closing the active Subscriptions tab lands on Subscriptions again
+        // (the base entry in the panel), not on an arbitrary neighbour
+        if was_active && closed_is_subs {
+            self.go(Route::Subscriptions, window, cx);
         }
         cx.notify();
     }
@@ -2902,7 +2917,7 @@ impl AppView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| {
                             if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                this.close_tab(i, window, cx);
+                                this.close_tab(i, false, window, cx);
                             }
                         }),
                     )
@@ -2910,7 +2925,7 @@ impl AppView {
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            let can_close = !pinned && this.tabs.len() > 1;
+                            let can_close = this.tabs.len() > 1;
                             let mut items = vec![MenuItem::new(
                                 "pin",
                                 t(if pinned { "Unpin tab" } else { "Pin tab" }),
@@ -2929,7 +2944,7 @@ impl AppView {
                                     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
                                         app.update(cx, |a, cx| {
                                             if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
-                                                a.close_tab(idx, window, cx);
+                                                a.close_tab(idx, true, window, cx);
                                             }
                                         });
                                     }
@@ -2960,6 +2975,24 @@ impl AppView {
                                 .size(spx(22.))
                                 .child(icon("pin").size_3p5().text_color(p.accent)),
                         )
+                        .child(
+                            div()
+                                .id(("tab-close", id))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(spx(22.))
+                                .rounded_md()
+                                .hover(|d| d.bg(p.hover))
+                                .child(icon("x").size_3p5().text_color(p.text2))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                        this.close_tab(i, true, window, cx);
+                                    }
+                                })),
+                        )
                     })
                     .when(!pinned, |d| {
                         d.child(
@@ -2976,7 +3009,7 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                        this.close_tab(i, window, cx);
+                                        this.close_tab(i, true, window, cx);
                                     }
                                 })),
                         )
@@ -3080,7 +3113,7 @@ impl AppView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| {
                             if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                this.close_tab(i, window, cx);
+                                this.close_tab(i, false, window, cx);
                             }
                         }),
                     )
@@ -3088,7 +3121,7 @@ impl AppView {
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            let can_close = !pinned && this.tabs.len() > 1;
+                            let can_close = this.tabs.len() > 1;
                             let mut items = vec![MenuItem::new(
                                 "pin",
                                 t(if pinned { "Unpin tab" } else { "Pin tab" }),
@@ -3107,7 +3140,7 @@ impl AppView {
                                     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
                                         app.update(cx, |a, cx| {
                                             if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
-                                                a.close_tab(idx, window, cx);
+                                                a.close_tab(idx, true, window, cx);
                                             }
                                         });
                                     }
@@ -3144,6 +3177,24 @@ impl AppView {
                                 .size(px(22.))
                                 .child(icon("pin").size_3p5().text_color(p.accent)),
                         )
+                        .child(
+                            div()
+                                .id(("vtab-close", id))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(22.))
+                                .rounded_md()
+                                .hover(|d| d.bg(p.hover))
+                                .child(icon("x").size_3p5().text_color(p.text2))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                        this.close_tab(i, true, window, cx);
+                                    }
+                                })),
+                        )
                     })
                     .when(!pinned, |d| {
                         d.child(
@@ -3160,7 +3211,7 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                        this.close_tab(i, window, cx);
+                                        this.close_tab(i, true, window, cx);
                                     }
                                 })),
                         )
@@ -4082,7 +4133,7 @@ impl AppView {
                     return;
                 }
                 "w" if !m.shift && self.tabs.len() > 1 => {
-                    self.close_tab(self.active_tab, window, cx);
+                    self.close_tab(self.active_tab, false, window, cx);
                     return;
                 }
                 "tab" => {
@@ -4383,6 +4434,7 @@ impl AppView {
             "panel-left-open"
         };
         let dl_show = store::settings_snapshot().show_downloads_button
+            && !Self::panel_item_hidden("tb-downloads")
             && cx
                 .try_global::<crate::downloads::Downloads>()
                 .is_some_and(|d| !d.jobs.lock().is_empty());
@@ -4414,18 +4466,32 @@ impl AppView {
                         icon_button("toggle-panel", panel_icon, cx)
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
                     )
-                    .child(
-                        icon_button("back", "arrow-left", cx)
-                            .when(!can_back, |d| d.opacity(0.35))
-                            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
-                    )
-                    .child(
-                        icon_button("forward", "arrow-right", cx)
-                            .when(!can_forward, |d| d.opacity(0.35))
-                            .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
-                    )
+                    .when(!Self::panel_item_hidden("tb-back"), |d| {
+                        d.child(
+                            Self::bind_hide_control(
+                                icon_button("back", "arrow-left", cx)
+                                    .when(!can_back, |d| d.opacity(0.35))
+                                    .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
+                                "tb-back",
+                                cx,
+                            ),
+                        )
+                    })
+                    .when(!Self::panel_item_hidden("tb-forward"), |d| {
+                        d.child(
+                            Self::bind_hide_control(
+                                icon_button("forward", "arrow-right", cx)
+                                    .when(!can_forward, |d| d.opacity(0.35))
+                                    .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
+                                "tb-forward",
+                                cx,
+                            ),
+                        )
+                    })
                     .when(roomy, |d| {
-                        d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
+                        d.when(!Self::panel_item_hidden("tb-refresh"), |d| {
+                            d.child(Self::bind_hide_control(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))), "tb-refresh", cx))
+                        })
                             .when(!show_vtabs, |d| {
                                 d.child(
                                     icon_button("new-tab", "plus", cx)
@@ -4479,16 +4545,18 @@ impl AppView {
                     ),
             )
             // Native caption hit testing must leave the controls clickable.
-            // Only a narrow spacer here: the search box sits right after the
-            // wordmark, and the one real drag area is to its right.
-            .child(drag_gap("drag-l").w(spx(12.)))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    // search box that gives way on narrow windows
-                    .flex_shrink(1.)
+            // Bounded drag gap: the search box sits near the middle, and the
+            // remaining drag space is to its right.
+            .child(drag_gap("drag-l").flex_1().max_w(spx(360.)))
+            .when(!Self::panel_item_hidden("tb-search"), |d| {
+                d.child(Self::bind_hide_control(
+                    div()
+                        .id("topbar-search")
+                        .relative()
+                        .flex()
+                        .items_center()
+                        // search box that gives way on narrow windows
+                        .flex_shrink(1.)
                     .min_w(spx(160.))
                     .w(spx(320.))
                     .child(
@@ -4580,7 +4648,10 @@ impl AppView {
                             .with_priority(2),
                         )
                     }),
-            )
+                    "tb-search",
+                    cx,
+                ))
+            })
             .child(drag_gap("drag-r").flex_1().min_w(spx(8.)))
             .child(
                 div()
@@ -4588,8 +4659,8 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .when(dl_show, |d| d.child(self.render_dl_button(cx)))
-                    .when(!show_vtabs, |d| d.child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))))
+                    .when(dl_show, |d| d.child(Self::bind_hide_control(div().id("tb-dl-wrap").child(self.render_dl_button(cx)), "tb-downloads", cx)))
+                    .when(!show_vtabs && !Self::panel_item_hidden("tb-settings"), |d| d.child(Self::bind_hide_control(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))), "tb-settings", cx)))
                     .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
@@ -4735,6 +4806,22 @@ impl AppView {
                     this.new_tab(route.clone(), false, window, cx);
                 }
             }
+        })
+    }
+
+    /// Right-click Hide for a topbar control, same hidden-items store as the panel.
+    fn bind_hide_control(el: Stateful<Div>, hide_key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        el.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            let items = vec![MenuItem::new("eye-off", t("Hide"), move |_, cx| {
+                store::update_settings(|s| {
+                    if !s.hidden_panel_items.iter().any(|k| k == hide_key) {
+                        s.hidden_panel_items.push(hide_key.to_string());
+                    }
+                });
+                cx.refresh_windows();
+            })];
+            open_menu(ev.position, items, window, cx);
         })
     }
 
