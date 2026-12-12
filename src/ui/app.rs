@@ -2987,21 +2987,34 @@ impl AppView {
     }
 
     /// The panel button beside the hamburger: a plain show/hide toggle for
-    /// the whole panel (docked behaviour vs auto-hide is a Settings choice,
-    /// like in Zen). In classic mode it collapses the sidebar to its rail
-    /// and back; in drawer contexts it toggles the drawer.
+    /// the docked side panel (docked behaviour vs auto-hide is a Settings
+    /// choice, like in Zen; in auto-hide mode a press docks the panel
+    /// instead of hiding its hover trigger). In classic mode it collapses
+    /// the sidebar to its rail and back; in drawer contexts it toggles
+    /// the drawer.
     fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_is_drawer(window) {
             self.drawer_open ^= true;
         } else if store::settings_snapshot().vertical_tabs {
-            let hidden = {
+            // The button shows/hides the docked side panel. In auto-hide
+            // mode the panel is invisibly armed at rest, so a press docks
+            // it (back to the side panel) instead of hiding the trigger;
+            // auto-hide itself is re-enabled from Settings or the menu.
+            let mode = store::settings_snapshot().panel_mode.clone();
+            let hidden = cx.global::<UiState>().panel_hidden;
+            if hidden {
+                cx.global_mut::<UiState>().panel_hidden = false;
+                store::kv_set("left_panel_hidden", "false");
+            } else if mode == "auto" {
+                store::update_settings(|s| s.panel_mode = "open".to_string());
                 let ui = cx.global_mut::<UiState>();
-                ui.panel_hidden = !ui.panel_hidden;
-                ui.sidebar_hover = false;
                 ui.panel_overlay = false;
-                ui.panel_hidden
-            };
-            store::kv_set("left_panel_hidden", &hidden.to_string());
+                ui.sidebar_hover = false;
+            } else {
+                cx.global_mut::<UiState>().panel_hidden = true;
+                cx.global_mut::<UiState>().panel_overlay = false;
+                store::kv_set("left_panel_hidden", "true");
+            }
         } else {
             // classic sidebar: the toggle collapses it to the rail and back
             let open = {
@@ -4621,7 +4634,13 @@ impl AppView {
         let panel_hidden = cx.global::<UiState>().panel_hidden;
         let show_vtabs = store::settings_snapshot().vertical_tabs && !panel_hidden && width >= spx(NO_SIDEBAR_BELOW);
         let panel_icon = if store::settings_snapshot().vertical_tabs {
-            if panel_hidden { "panel-left-open" } else { "panel-left-close" }
+            if panel_hidden {
+                "panel-left-open"
+            } else if store::settings_snapshot().panel_mode == "auto" {
+                "panel-left"
+            } else {
+                "panel-left-close"
+            }
         } else if cx.global::<UiState>().sidebar_open {
             "panel-left-close"
         } else {
