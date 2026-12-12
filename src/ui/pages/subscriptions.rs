@@ -378,9 +378,9 @@ impl Render for FeedPage {
                     SubscriptionRow::Videos(indices) => {
                         let cards = indices.iter().map(|&index| {
                             if kind == Kind::Shorts {
-                                shorts_card(&videos[index], card_w, cx)
+                                shorts_card_with(&videos[index], card_w, HideContext::Subscriptions, cx)
                             } else {
-                                video_card(&videos[index], card_w, true, cx)
+                                video_card_with(&videos[index], card_w, true, HideContext::Subscriptions, cx)
                             }
                         }).collect();
                         grid(cards, width).flex_nowrap().pb(grid_row_gap()).into_any_element()

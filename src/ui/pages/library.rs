@@ -7,6 +7,7 @@ use crate::ui::history::{AccountHistory, Snapshot, refresh_current};
 use crate::ui::widgets::*;
 use crate::ui::*;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -171,9 +172,10 @@ impl HistoryPage {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(v, spx(246.), cx)))
+                    .group("history-row")
+                    .child(div().flex_1().min_w_0().child(video_row_with(v, spx(246.), HideContext::History, cx)))
                     .when(entry.removal_token.is_some(), |d| {
-                        d.child(icon_button(SharedString::from(format!("yhx-{}", v.id)), "x", cx).on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(icon_button(SharedString::from(format!("yhx-{}", v.id)), "x", cx).invisible().group_hover("history-row", |s| s.visible()).tooltip(|window, cx| Tooltip::new(translate("Remove from history")).build(window, cx)).on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.remove_account_entry(id.clone(), cx);
                         })))
@@ -322,8 +324,9 @@ impl Render for HistoryPage {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(video_row(&h.video, spx(246.), cx)))
-                    .child(icon_button(SharedString::from(format!("hx-{}", h.video.id)), "x", cx).on_click(cx.listener(move |_, _, _, cx| {
+                    .group("history-row")
+                    .child(div().flex_1().min_w_0().child(video_row_with(&h.video, spx(246.), HideContext::History, cx)))
+                    .child(icon_button(SharedString::from(format!("hx-{}", h.video.id)), "x", cx).invisible().group_hover("history-row", |s| s.visible()).tooltip(|window, cx| Tooltip::new(translate("Remove from history")).build(window, cx)).on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         store::history_remove(&id);
                         cx.default_global::<Watched>().0.remove(&id);
@@ -495,7 +498,7 @@ impl Render for LibraryPage {
                                     .child(section_title(translate("History"), cx))
                                     .child(pill("lib-hist", None, "View all", cx).on_click(|_, window, cx| navigate(Route::History, window, cx))),
                             )
-                            .child(div().flex().gap_4().overflow_hidden().children(history.iter().take(6).map(|v| video_card(v, hw, true, cx)))),
+                            .child(div().flex().gap_4().overflow_hidden().children(history.iter().take(6).map(|v| video_card_with(v, hw, true, HideContext::History, cx)))),
                     )
                 })
                 .when_some(self.yt.as_ref().map(|l| match l {

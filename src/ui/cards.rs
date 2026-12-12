@@ -419,18 +419,69 @@ fn hide_native(v: &VideoItem, cx: &mut App) {
     .detach();
 }
 
-/// Top-right × on a video card; same as the menu's Hide on this device. Always
-/// visible: with a feedback token it sends youtube.com's Hide, otherwise it
-/// hides the video locally.
-fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
+/// What the × on a card means where it sits: a plain Hide in Subscriptions,
+/// "Not interested" in the other feeds, and plain removal in History.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HideContext {
+    Default,
+    Subscriptions,
+    History,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HideAction {
+    HideLocal,
+    NotInterested,
+    RemoveFromHistory,
+}
+
+fn hide_action(ctx: HideContext, can_native: bool) -> HideAction {
+    match ctx {
+        HideContext::History => HideAction::RemoveFromHistory,
+        HideContext::Subscriptions => HideAction::HideLocal,
+        HideContext::Default if can_native => HideAction::NotInterested,
+        HideContext::Default => HideAction::HideLocal,
+    }
+}
+
+fn hide_label(ctx: HideContext, can_native: bool) -> &'static str {
+    match hide_action(ctx, can_native) {
+        HideAction::RemoveFromHistory => "Remove from history",
+        HideAction::NotInterested => "Not interested",
+        HideAction::HideLocal => match ctx {
+            HideContext::Subscriptions => "Hide",
+            _ => "Hide on this device",
+        },
+    }
+}
+
+fn remove_from_history(v: &VideoItem, cx: &mut App) {
+    store::history_remove(&v.id);
+    cx.default_global::<Watched>().0.remove(&v.id);
+    crate::ui::app::refresh_all_pages(cx);
+}
+
+/// Top-right × on a video card, shown only while the pointer is over that
+/// card. What it does (and its tooltip) follows the context it sits in: Hide
+/// in Subscriptions, "Not interested" elsewhere, removal in History.
+fn hide_button(id: SharedString, v: &VideoItem, ctx: HideContext, cx: &App) -> Stateful<Div> {
+    hide_button_styled(id, v, ctx, true, cx)
+}
+
+/// The same × as a flow child instead of an absolute overlay (list rows).
+fn hide_button_inline(id: SharedString, v: &VideoItem, ctx: HideContext, cx: &App) -> Stateful<Div> {
+    hide_button_styled(id, v, ctx, false, cx)
+}
+
+fn hide_button_styled(id: SharedString, v: &VideoItem, ctx: HideContext, absolute: bool, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let v = v.clone();
     let native = can_hide_native(&v);
+    let action = hide_action(ctx, native);
+    let label = t(hide_label(ctx, native));
     div()
         .id(id)
-        .absolute()
-        .top(spx(8.))
-        .right(spx(8.))
+        .when(absolute, |d| d.absolute().top(spx(8.)).right(spx(8.)))
         .flex()
         .items_center()
         .justify_center()
@@ -438,16 +489,18 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .bg(hsla(0., 0., 0., 0.55))
+        .invisible()
+        .group_hover("card", |s| s.visible())
         .hover(move |s| s.bg(p.hover))
-        .tooltip(move |window, cx| Tooltip::new(if native { t("Hide") } else { t("Hide on this device") }).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .child(icon("x").size_3p5().text_color(white()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            if can_hide_native(&v) {
-                hide_native(&v, cx);
-            } else {
-                hide_video(&v, cx);
+            match action {
+                HideAction::RemoveFromHistory => remove_from_history(&v, cx),
+                HideAction::NotInterested => hide_native(&v, cx),
+                HideAction::HideLocal => hide_video(&v, cx),
             }
         })
 }
@@ -604,8 +657,12 @@ fn prefetch_hover(id: &str) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
 }
 
 pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App) -> AnyElement {
+    video_card_with(v, width, show_channel, HideContext::Default, cx)
+}
+
+pub fn video_card_with(v: &VideoItem, width: Pixels, show_channel: bool, hide_ctx: HideContext, cx: &mut App) -> AnyElement {
     if v.is_short {
-        return shorts_card(v, width.min(spx(240.)), cx);
+        return shorts_card_with(v, width.min(spx(240.)), hide_ctx, cx);
     }
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
@@ -634,7 +691,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, spx(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, hide_ctx, cx)))
         .child(
             div()
                 .flex()
@@ -697,6 +754,10 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
 }
 
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
+    shorts_card_with(v, width, HideContext::Default, cx)
+}
+
+pub fn shorts_card_with(v: &VideoItem, width: Pixels, hide_ctx: HideContext, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
     let route = if store::settings_snapshot().shorts_in_player {
@@ -724,7 +785,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, spx(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, hide_ctx, cx)))
         .child(
             div()
                 .flex()
@@ -746,6 +807,10 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
 // ───────────────────────── list row (search results) ─────────────────────────
 
 pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
+    video_row_with(v, thumb_w, HideContext::Default, cx)
+}
+
+pub fn video_row_with(v: &VideoItem, thumb_w: Pixels, hide_ctx: HideContext, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
     let route = watch_route(v);
@@ -782,6 +847,9 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                         .flex()
                         .gap_2()
                         .child(video_title(SharedString::from(format!("vrt-{}", v.id)), title).flex_1().text_lg().text_color(p.text))
+                        .when(hide_ctx != HideContext::History && store::settings_snapshot().hide_button_on_cards, |d| {
+                            d.child(hide_button_inline(SharedString::from(format!("vrh-{}", v.id)), v, hide_ctx, cx))
+                        })
                         .child(more_button(SharedString::from(format!("vrm-{}", v.id)), v, cx)),
                 )
                 .child(div().text_xs().text_color(p.text2).child(meta))
@@ -1289,7 +1357,7 @@ pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels
 
 #[cfg(test)]
 mod hide_tests {
-    use super::PendingSignals;
+    use super::{HideAction, HideContext, PendingSignals, hide_action, hide_label};
 
     #[test]
     fn a_signal_can_only_be_taken_by_its_own_generation() {
@@ -1307,5 +1375,32 @@ mod hide_tests {
         let seq = p.arm("v1", "token".into());
         p.cancel("v1");
         assert_eq!(p.take("v1", seq), None);
+    }
+
+    #[test]
+    fn the_cross_means_hide_in_subscriptions() {
+        // Subscriptions never send the account's Not-interested signal,
+        // whether or not the item carries a token.
+        for native in [false, true] {
+            assert_eq!(hide_action(HideContext::Subscriptions, native), HideAction::HideLocal);
+            assert_eq!(hide_label(HideContext::Subscriptions, native), "Hide");
+        }
+    }
+
+    #[test]
+    fn the_cross_means_not_interested_in_the_other_feeds() {
+        assert_eq!(hide_action(HideContext::Default, true), HideAction::NotInterested);
+        assert_eq!(hide_label(HideContext::Default, true), "Not interested");
+        // Without an account signal it falls back to the local hide, named as such.
+        assert_eq!(hide_action(HideContext::Default, false), HideAction::HideLocal);
+        assert_eq!(hide_label(HideContext::Default, false), "Hide on this device");
+    }
+
+    #[test]
+    fn the_cross_means_remove_from_history_in_history() {
+        for native in [false, true] {
+            assert_eq!(hide_action(HideContext::History, native), HideAction::RemoveFromHistory);
+            assert_eq!(hide_label(HideContext::History, native), "Remove from history");
+        }
     }
 }
