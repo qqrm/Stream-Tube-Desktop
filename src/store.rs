@@ -139,6 +139,8 @@ pub struct Settings {
     pub vertical_tabs: bool,
     /// the collapsed sidebar expands while the pointer is over it
     pub sidebar_hover: bool,
+    /// left panel behaviour with vertical tabs on: "open", "auto" or "hidden"
+    pub panel_mode: String,
     /// hide the Subscriptions entry and channel list in the sidebar
     pub hide_subscriptions_section: bool,
     /// hide the Updates button in Settings and the auto update dialog
@@ -320,6 +322,7 @@ impl Default for Settings {
             ui_scale: UI_SCALE_DEFAULT,
             vertical_tabs: false,
             sidebar_hover: false,
+            panel_mode: "open".into(),
             hide_subscriptions_section: false,
             hide_update_button: false,
             show_downloads_button: true,
@@ -446,6 +449,9 @@ fn normalize_settings(s: &mut Settings) {
         s.ui_scale = UI_SCALE_DEFAULT;
     }
     s.ui_scale = s.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+    if !matches!(s.panel_mode.as_str(), "open" | "auto" | "hidden") {
+        s.panel_mode = "open".into();
+    }
     if let Some(sp) = &mut s.last_speed {
         *sp = sp.clamp(0.1, 5.0);
     }
@@ -1802,6 +1808,7 @@ mod settings_tests {
         assert!(!s.hide_subscriptions_section);
         assert!(!s.hide_update_button);
         assert!(s.show_downloads_button);
+        assert_eq!(s.panel_mode, "open");
     }
 
     #[test]

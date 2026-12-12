@@ -64,8 +64,8 @@ pub struct UiState {
     pub sidebar_hover: bool,
     /// the watch page is in its idle immersive layout (chrome hidden)
     pub idle_immersive: bool,
-    /// the whole left panel is hidden (panel toggle; rail/expanded is sidebar_open)
-    pub panel_hidden: bool,
+    /// the auto-hide left panel overlay is currently slid in
+    pub panel_overlay: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
@@ -1395,8 +1395,19 @@ impl AppView {
         crate::idle_inhibit::set_main_window(cx, window);
         cx.set_global(AppHandle(cx.entity().downgrade()));
         let sidebar_open = store::kv_get("sidebar_open").and_then(|s| s.parse().ok()).unwrap_or(true);
-        let panel_hidden = store::kv_get("left_panel_hidden").and_then(|s| s.parse().ok()).unwrap_or(false);
-        cx.set_global(UiState { sidebar_open, panel_hidden, ..Default::default() });
+        cx.set_global(UiState { sidebar_open, ..Default::default() });
+        // one-time migration: the old hidden flag and hover-expand switch
+        // become the panel mode, then the hover switch is consumed
+        if store::kv_get("panel_mode_migrated_v1").is_none() {
+            let was_hidden = store::kv_get("left_panel_hidden").and_then(|s| s.parse().ok()).unwrap_or(false);
+            let was_hover = store::settings_snapshot().sidebar_hover;
+            let mode = if was_hidden { "hidden" } else if was_hover { "auto" } else { "open" };
+            store::update_settings(|s| {
+                s.panel_mode = mode.to_string();
+                s.sidebar_hover = false;
+            });
+            store::kv_set("panel_mode_migrated_v1", "1");
+        }
         cx.set_global(OpenMenu::default());
         crate::downloads::load_history(cx);
         cx.set_global(crate::ui::cards::Watched(store::progress_map()));
@@ -2637,26 +2648,43 @@ impl AppView {
         self.tabs.len() >= 2 || store::settings_snapshot().always_show_tab_bar
     }
 
-    /// The separate vertical browser tab bar (its own column, unlike the
-    /// page sidebar): shown at sidebar widths and up, on every route.
+    /// The docked left panel in Zen mode: shown open at sidebar widths and
+    /// up, on every route. (Auto-hide mode docks nothing; see the overlay.)
     fn browser_tab_bar_shown(&self, cx: &App) -> bool {
-        store::settings_snapshot().vertical_tabs && !cx.global::<UiState>().panel_hidden && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
+        let s = store::settings_snapshot();
+        s.vertical_tabs && s.panel_mode == "open" && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
     }
 
-    /// Show/hide the whole left panel (the panel toggle button and the app
-    /// menu's panel item). In drawer contexts this toggles the drawer
-    /// instead, like the old hamburger did.
+    fn set_panel_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.panel_mode = mode.to_string());
+        if mode != "auto" {
+            cx.global_mut::<UiState>().panel_overlay = false;
+        }
+        cx.refresh_windows();
+    }
+
+    fn set_panel_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let ui = cx.global_mut::<UiState>();
+        if ui.panel_overlay != visible {
+            ui.panel_overlay = visible;
+            cx.notify();
+        }
+    }
+
+    /// The panel button beside the hamburger: cycles the panel mode
+    /// (open -> auto-hide -> hidden) in Zen mode, collapses/expands the
+    /// classic sidebar otherwise, and toggles the drawer in drawer contexts.
     fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_is_drawer(window) {
             self.drawer_open ^= true;
         } else if store::settings_snapshot().vertical_tabs {
-            let hidden = {
-                let ui = cx.global_mut::<UiState>();
-                ui.panel_hidden = !ui.panel_hidden;
-                ui.sidebar_hover = false;
-                ui.panel_hidden
+            let next = match store::settings_snapshot().panel_mode.as_str() {
+                "auto" => "hidden",
+                "hidden" => "open",
+                _ => "auto",
             };
-            store::kv_set("left_panel_hidden", &hidden.to_string());
+            self.set_panel_mode(next, cx);
+            return;
         } else {
             // classic sidebar: the toggle collapses it to the rail and back
             let open = {
@@ -2673,19 +2701,8 @@ impl AppView {
     /// The hamburger menu: app commands, not the panel (that has its own
     /// panel icon beside it, like in VS Code).
     fn open_app_menu(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let panel_hidden = cx.global::<UiState>().panel_hidden;
-        let (panel_icon, panel_label) = if store::settings_snapshot().vertical_tabs {
-            if panel_hidden {
-                ("panel-left-open", t("Show panel"))
-            } else {
-                ("panel-left-close", t("Hide panel"))
-            }
-        } else if cx.global::<UiState>().sidebar_open {
-            ("panel-left-close", t("Collapse panel"))
-        } else {
-            ("panel-left-open", t("Expand panel"))
-        };
-        let items = vec![
+        let s = store::settings_snapshot();
+        let mut items = vec![
             MenuItem::new("plus", t("New Tab"), |window, cx| {
                 if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
                     app.update(cx, |a, cx| a.new_tab(Route::Home, true, window, cx));
@@ -2695,24 +2712,48 @@ impl AppView {
             MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
             MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
             MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
-            MenuItem::new(
-                panel_icon,
-                panel_label,
-                |window, cx| {
+        ];
+        if s.vertical_tabs {
+            for (mode, icon, label) in [
+                ("open", "panel-left-close", "Open panel"),
+                ("auto", "panel-left", "Auto-hide panel"),
+                ("hidden", "panel-left-open", "Hide panel"),
+            ] {
+                let active = s.panel_mode == mode;
+                items.push(
+                    MenuItem::new(if active { "check" } else { icon }, t(label), move |_window, cx| {
+                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                            app.update(cx, |a, cx| a.set_panel_mode(mode, cx));
+                        }
+                    })
+                    .divider(mode == "open"),
+                );
+            }
+        } else {
+            let (icon, label) = if cx.global::<UiState>().sidebar_open {
+                ("panel-left-close", t("Collapse panel"))
+            } else {
+                ("panel-left-open", t("Expand panel"))
+            };
+            items.push(
+                MenuItem::new(icon, label, |window, cx| {
                     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
                         app.update(cx, |a, cx| a.toggle_panel(window, cx));
                     }
-                },
-            )
-            .divider(true),
-        ];
+                })
+                .divider(true),
+            );
+        }
         open_menu(pos, items, window, cx);
     }
 
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // with the vertical browser tab bar the horizontal strip is redundant
-        if self.browser_tab_bar_shown(cx) {
-            return None;
+        // with the Zen left panel (open or auto-hide) the strip is redundant
+        {
+            let s = store::settings_snapshot();
+            if s.vertical_tabs && s.panel_mode != "hidden" && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW) {
+                return None;
+            }
         }
         if !self.tab_bar_visible() {
             return None;
@@ -3254,6 +3295,41 @@ impl AppView {
                 .into_any_element();
         }
         col.into_any_element()
+    }
+
+    /// Auto-hide mode: an invisible strip at the left edge; hovering it (or
+    /// the panel it reveals) slides the expanded panel in over the page.
+    fn render_panel_auto_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = store::settings_snapshot();
+        if !s.vertical_tabs || s.panel_mode != "auto" || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
+            return None;
+        }
+        let visible = cx.global::<UiState>().panel_overlay;
+        let mut zone = div()
+            .id("panel-auto-zone")
+            .absolute()
+            .left_0()
+            .top(spx(44.))
+            .bottom_0()
+            .w(if visible { spx(360.) } else { spx(14.) })
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_panel_overlay(*hovered, cx)));
+        if visible {
+            let panel = self.render_left_panel(true, cx);
+            zone = zone.child(
+                div()
+                    .id("panel-auto")
+                    .relative()
+                    .h_full()
+                    .shadow_2xl()
+                    .child(panel)
+                    .with_animation(
+                        "panel-auto-in",
+                        Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),
+                        |d, t| d.left(spx(-250. * (1. - t))),
+                    ),
+            );
+        }
+        Some(zone.into_any_element())
     }
 
     /// Which tab owns a video: by its live route, its parked playback
@@ -4176,8 +4252,15 @@ impl AppView {
         // with the vertical browser tab bar, the topbar's + and Settings would
         // duplicate the bar's own buttons, and the downloads button only
         // earns its space while there are downloads
-        let panel_hidden = cx.global::<UiState>().panel_hidden;
-        let show_vtabs = store::settings_snapshot().vertical_tabs && !panel_hidden && width >= spx(NO_SIDEBAR_BELOW);
+        let panel_mode = store::settings_snapshot().panel_mode.clone();
+        let show_vtabs = store::settings_snapshot().vertical_tabs && panel_mode != "hidden" && width >= spx(NO_SIDEBAR_BELOW);
+        let panel_icon = match panel_mode.as_str() {
+            "hidden" => "panel-left-open",
+            "auto" => "panel-left",
+            _ if store::settings_snapshot().vertical_tabs => "panel-left-close",
+            _ if cx.global::<UiState>().sidebar_open => "panel-left-close",
+            _ => "panel-left-open",
+        };
         let dl_show = store::settings_snapshot().show_downloads_button
             && cx
                 .try_global::<crate::downloads::Downloads>()
@@ -4207,18 +4290,8 @@ impl AppView {
                         this.open_app_menu(pos, window, cx);
                     })))
                     .child(
-                        icon_button(
-                            "toggle-panel",
-                            if store::settings_snapshot().vertical_tabs {
-                                if panel_hidden { "panel-left-open" } else { "panel-left-close" }
-                            } else if cx.global::<UiState>().sidebar_open {
-                                "panel-left-close"
-                            } else {
-                                "panel-left-open"
-                            },
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+                        icon_button("toggle-panel", panel_icon, cx)
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
                     )
                     .child(
                         icon_button("back", "arrow-left", cx)
@@ -5725,6 +5798,7 @@ impl Render for AppView {
                 self.mini_geom = clamp_mini(self.mini_geom, vp.width.into(), vp.height.into());
             }
             root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
+            root = root.children(self.render_panel_auto_overlay(cx));
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(deferred));
         }

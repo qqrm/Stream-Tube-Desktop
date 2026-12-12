@@ -771,6 +771,18 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Left panel",
+                "With vertical tabs: always open, auto-hide until the pointer reaches the left edge, or hidden",
+                self.choice(
+                    "panel-mode",
+                    &[("open".to_string(), "Open"), ("auto".to_string(), "Auto-hide"), ("hidden".to_string(), "Hidden")],
+                    s.panel_mode.clone(),
+                    |s, v| s.panel_mode = v,
+                    cx,
+                ),
+                cx,
+            ))
+            .child(row(
                 "Expand the sidebar on hover",
                 "The collapsed sidebar opens while the pointer is over it",
                 switch("shover", s.sidebar_hover, |s, v| s.sidebar_hover = v, cx),
