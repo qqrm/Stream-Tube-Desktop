@@ -3239,6 +3239,72 @@ impl AppView {
                     col = col.child(div().mx_1().my_1().h(px(1.)).bg(p.border));
                 }
             }
+            // Essentials: rendered like the old navigation entries, but
+            // behave as tabs (switch on click, Hide on right-click, no
+            // close affordances at all)
+            if let Some(key) = self.tabs[i].base_key {
+                let hide_menu = cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let items = vec![MenuItem::new("eye-off", t("Hide"), move |window, cx| {
+                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                            app.update(cx, |a, cx| a.hide_base_tab_at_key(key, window, cx));
+                        }
+                    })];
+                    open_menu(ev.position, items, window, cx);
+                });
+                if compact {
+                    col = col.child(
+                        div()
+                            .id(("vtab", id))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1p5()
+                            .py_3p5()
+                            .w_full()
+                            .px_1()
+                            .rounded_xl()
+                            .cursor_pointer()
+                            .when(active, |d| d.bg(p.chip))
+                            .hover(move |s| s.bg(p.hover))
+                            .child(icon(Self::tab_icon(&route)).size_5().text_color(if active { p.accent } else { p.text }))
+                            .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                    this.switch_tab(i, window, cx);
+                                }
+                            }))
+                            .on_mouse_down(MouseButton::Right, hide_menu),
+                    );
+                } else {
+                    col = col.child(
+                        div()
+                            .id(("vtab", id))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_5()
+                            .px_3()
+                            .h(spx(38.).max(px(26.)))
+                            .w_full()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(p.text)
+                            .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
+                            .hover(move |s| s.bg(p.hover))
+                            .child(div().flex().flex_none().items_center().justify_center().size(spx(24.).max(px(16.))).child(icon(Self::tab_icon(&route)).size_5().text_color(if active { p.accent } else { p.text })))
+                            .child(div().flex_1().min_w_0().truncate().child(label))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                    this.switch_tab(i, window, cx);
+                                }
+                            }))
+                            .on_mouse_down(MouseButton::Right, hide_menu),
+                    );
+                }
+                continue;
+            }
             if compact {
                 col = col.child(
                     div()
