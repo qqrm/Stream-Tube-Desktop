@@ -66,6 +66,10 @@ pub struct UiState {
     pub idle_immersive: bool,
     /// the auto-hide left panel overlay is currently slid in
     pub panel_overlay: bool,
+    /// the auto-hide overlay is sliding back out
+    pub panel_exiting: bool,
+    /// generation counter cancelling stale auto-hide timers
+    pub panel_hide_gen: u64,
     /// the whole left panel is hidden (the panel button's show/hide state;
     /// panel_mode in Settings only picks docked vs auto-hide behaviour)
     pub panel_hidden: bool,
@@ -2670,11 +2674,51 @@ impl AppView {
     }
 
     fn set_panel_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
-        let ui = cx.global_mut::<UiState>();
-        if ui.panel_overlay != visible {
-            ui.panel_overlay = visible;
-            cx.notify();
+        let (hide_gen, changed) = {
+            let ui = cx.global_mut::<UiState>();
+            ui.panel_hide_gen = ui.panel_hide_gen.wrapping_add(1);
+            let hide_gen = ui.panel_hide_gen;
+            let changed = if visible {
+                let was = ui.panel_overlay;
+                ui.panel_overlay = true;
+                ui.panel_exiting = false;
+                !was
+            } else {
+                ui.panel_overlay
+            };
+            (hide_gen, changed)
+        };
+        if visible {
+            if changed {
+                cx.notify();
+            }
+            return;
         }
+        if !changed {
+            return;
+        }
+        // brief excursions off the panel shouldn't collapse it: wait, then
+        // slide out (the render keeps it mounted while exiting)
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<UiState>();
+                if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
+                    ui.panel_exiting = true;
+                    cx.notify();
+                }
+            });
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<UiState>();
+                if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
+                    ui.panel_overlay = false;
+                    ui.panel_exiting = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The panel button beside the hamburger: a plain show/hide toggle for
@@ -3311,17 +3355,21 @@ impl AppView {
         if !s.vertical_tabs || s.panel_mode != "auto" || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
             return None;
         }
-        let visible = cx.global::<UiState>().panel_overlay;
+        let ui = *cx.global::<UiState>();
+        let visible = ui.panel_overlay;
         let mut zone = div()
             .id("panel-auto-zone")
             .absolute()
             .left_0()
             .top(spx(44.))
             .bottom_0()
-            .w(if visible { spx(360.) } else { spx(14.) })
+            .w(if visible { spx(360.) } else { spx(56.) })
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_panel_overlay(*hovered, cx)));
         if visible {
             let panel = self.render_left_panel(true, cx);
+            let exiting = ui.panel_exiting;
+            let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+            let pw = (232. * scale).max(168.);
             zone = zone.child(
                 div()
                     .id("panel-auto")
@@ -3330,9 +3378,9 @@ impl AppView {
                     .shadow_2xl()
                     .child(panel)
                     .with_animation(
-                        "panel-auto-in",
-                        Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),
-                        |d, t| d.left(spx(-250. * (1. - t))),
+                        if exiting { "panel-auto-out" } else { "panel-auto-in" },
+                        Animation::new(std::time::Duration::from_millis(if exiting { 200 } else { 240 })).with_easing(ease_out_quint()),
+                        move |d, t| d.left(spx(if exiting { -pw * t } else { -pw * (1. - t) })),
                     ),
             );
         }
