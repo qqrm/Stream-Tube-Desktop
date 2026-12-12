@@ -771,15 +771,9 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
-                "Left panel",
-                "With vertical tabs: always open, auto-hide until the pointer reaches the left edge, or hidden",
-                self.choice(
-                    "panel-mode",
-                    &[("open".to_string(), "Open"), ("auto".to_string(), "Auto-hide"), ("hidden".to_string(), "Hidden")],
-                    s.panel_mode.clone(),
-                    |s, v| s.panel_mode = v,
-                    cx,
-                ),
+                "Auto-hide left panel",
+                "With vertical tabs: the panel slides in when the pointer reaches the left edge instead of staying docked. The panel button only shows or hides it",
+                switch("panel-autohide", s.panel_mode == "auto", |s, v| s.panel_mode = if v { "auto".into() } else { "open".into() }, cx),
                 cx,
             ))
             .child(row(

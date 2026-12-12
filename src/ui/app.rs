@@ -66,6 +66,9 @@ pub struct UiState {
     pub idle_immersive: bool,
     /// the auto-hide left panel overlay is currently slid in
     pub panel_overlay: bool,
+    /// the whole left panel is hidden (the panel button's show/hide state;
+    /// panel_mode in Settings only picks docked vs auto-hide behaviour)
+    pub panel_hidden: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
@@ -1395,7 +1398,6 @@ impl AppView {
         crate::idle_inhibit::set_main_window(cx, window);
         cx.set_global(AppHandle(cx.entity().downgrade()));
         let sidebar_open = store::kv_get("sidebar_open").and_then(|s| s.parse().ok()).unwrap_or(true);
-        cx.set_global(UiState { sidebar_open, ..Default::default() });
         // one-time migration: the old hidden flag and hover-expand switch
         // become the panel mode, then the hover switch is consumed
         if store::kv_get("panel_mode_migrated_v1").is_none() {
@@ -1408,6 +1410,17 @@ impl AppView {
             });
             store::kv_set("panel_mode_migrated_v1", "1");
         }
+        // visibility is its own state again (the panel button is a plain
+        // show/hide toggle); a stored "hidden" mode becomes hidden + docked
+        if store::kv_get("panel_auto_migrated_v1").is_none() {
+            if store::settings_snapshot().panel_mode == "hidden" {
+                store::kv_set("left_panel_hidden", "true");
+                store::update_settings(|s| s.panel_mode = "open".to_string());
+            }
+            store::kv_set("panel_auto_migrated_v1", "1");
+        }
+        let panel_hidden = store::kv_get("left_panel_hidden").and_then(|s| s.parse().ok()).unwrap_or(false);
+        cx.set_global(UiState { sidebar_open, panel_hidden, ..Default::default() });
         cx.set_global(OpenMenu::default());
         crate::downloads::load_history(cx);
         cx.set_global(crate::ui::cards::Watched(store::progress_map()));
@@ -2648,19 +2661,12 @@ impl AppView {
         self.tabs.len() >= 2 || store::settings_snapshot().always_show_tab_bar
     }
 
-    /// The docked left panel in Zen mode: shown open at sidebar widths and
-    /// up, on every route. (Auto-hide mode docks nothing; see the overlay.)
+    /// The docked left panel in Zen mode: shown at sidebar widths and up,
+    /// on every route, unless hidden by the panel toggle or set to
+    /// auto-hide (which docks nothing; see the overlay instead).
     fn browser_tab_bar_shown(&self, cx: &App) -> bool {
         let s = store::settings_snapshot();
-        s.vertical_tabs && s.panel_mode == "open" && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
-    }
-
-    fn set_panel_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
-        store::update_settings(|s| s.panel_mode = mode.to_string());
-        if mode != "auto" {
-            cx.global_mut::<UiState>().panel_overlay = false;
-        }
-        cx.refresh_windows();
+        s.vertical_tabs && s.panel_mode == "open" && !cx.global::<UiState>().panel_hidden && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
     }
 
     fn set_panel_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -2671,20 +2677,22 @@ impl AppView {
         }
     }
 
-    /// The panel button beside the hamburger: cycles the panel mode
-    /// (open -> auto-hide -> hidden) in Zen mode, collapses/expands the
-    /// classic sidebar otherwise, and toggles the drawer in drawer contexts.
+    /// The panel button beside the hamburger: a plain show/hide toggle for
+    /// the whole panel (docked behaviour vs auto-hide is a Settings choice,
+    /// like in Zen). In classic mode it collapses the sidebar to its rail
+    /// and back; in drawer contexts it toggles the drawer.
     fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_is_drawer(window) {
             self.drawer_open ^= true;
         } else if store::settings_snapshot().vertical_tabs {
-            let next = match store::settings_snapshot().panel_mode.as_str() {
-                "auto" => "hidden",
-                "hidden" => "open",
-                _ => "auto",
+            let hidden = {
+                let ui = cx.global_mut::<UiState>();
+                ui.panel_hidden = !ui.panel_hidden;
+                ui.sidebar_hover = false;
+                ui.panel_overlay = false;
+                ui.panel_hidden
             };
-            self.set_panel_mode(next, cx);
-            return;
+            store::kv_set("left_panel_hidden", &hidden.to_string());
         } else {
             // classic sidebar: the toggle collapses it to the rail and back
             let open = {
@@ -2714,21 +2722,20 @@ impl AppView {
             MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
         ];
         if s.vertical_tabs {
-            for (mode, icon, label) in [
-                ("open", "panel-left-close", "Open panel"),
-                ("auto", "panel-left", "Auto-hide panel"),
-                ("hidden", "panel-left-open", "Hide panel"),
-            ] {
-                let active = s.panel_mode == mode;
-                items.push(
-                    MenuItem::new(if active { "check" } else { icon }, t(label), move |_window, cx| {
-                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-                            app.update(cx, |a, cx| a.set_panel_mode(mode, cx));
-                        }
-                    })
-                    .divider(mode == "open"),
-                );
-            }
+            // show/hide lives on the panel button; the menu only carries the
+            // auto-hide behaviour toggle (also in Settings)
+            let auto = s.panel_mode == "auto";
+            items.push(
+                MenuItem::new(if auto { "check" } else { "panel-left" }, t("Auto-hide panel"), |_, cx| {
+                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                        app.update(cx, |_, cx| {
+                            store::update_settings(|s| s.panel_mode = if s.panel_mode == "auto" { "open".into() } else { "auto".into() });
+                            cx.refresh_windows();
+                        });
+                    }
+                })
+                .divider(true),
+            );
         } else {
             let (icon, label) = if cx.global::<UiState>().sidebar_open {
                 ("panel-left-close", t("Collapse panel"))
@@ -2748,10 +2755,10 @@ impl AppView {
     }
 
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // with the Zen left panel (open or auto-hide) the strip is redundant
+        // with the Zen left panel shown (docked or auto-hide) the strip is redundant
         {
             let s = store::settings_snapshot();
-            if s.vertical_tabs && s.panel_mode != "hidden" && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW) {
+            if s.vertical_tabs && !cx.global::<UiState>().panel_hidden && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW) {
                 return None;
             }
         }
@@ -3301,7 +3308,7 @@ impl AppView {
     /// the panel it reveals) slides the expanded panel in over the page.
     fn render_panel_auto_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = store::settings_snapshot();
-        if !s.vertical_tabs || s.panel_mode != "auto" || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
+        if !s.vertical_tabs || s.panel_mode != "auto" || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
             return None;
         }
         let visible = cx.global::<UiState>().panel_overlay;
@@ -4252,14 +4259,14 @@ impl AppView {
         // with the vertical browser tab bar, the topbar's + and Settings would
         // duplicate the bar's own buttons, and the downloads button only
         // earns its space while there are downloads
-        let panel_mode = store::settings_snapshot().panel_mode.clone();
-        let show_vtabs = store::settings_snapshot().vertical_tabs && panel_mode != "hidden" && width >= spx(NO_SIDEBAR_BELOW);
-        let panel_icon = match panel_mode.as_str() {
-            "hidden" => "panel-left-open",
-            "auto" => "panel-left",
-            _ if store::settings_snapshot().vertical_tabs => "panel-left-close",
-            _ if cx.global::<UiState>().sidebar_open => "panel-left-close",
-            _ => "panel-left-open",
+        let panel_hidden = cx.global::<UiState>().panel_hidden;
+        let show_vtabs = store::settings_snapshot().vertical_tabs && !panel_hidden && width >= spx(NO_SIDEBAR_BELOW);
+        let panel_icon = if store::settings_snapshot().vertical_tabs {
+            if panel_hidden { "panel-left-open" } else { "panel-left-close" }
+        } else if cx.global::<UiState>().sidebar_open {
+            "panel-left-close"
+        } else {
+            "panel-left-open"
         };
         let dl_show = store::settings_snapshot().show_downloads_button
             && cx
