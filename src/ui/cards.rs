@@ -323,6 +323,44 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
 /// How long a hide's Undo stays in the toast: youtube.com keeps it about five seconds.
 const UNDO_TOAST: Duration = Duration::from_secs(5);
 
+/// The account signal of a hide waits out its Undo window, like a mail
+/// client's delayed send, so Undo can still call it off.
+#[derive(Default)]
+struct PendingSignals {
+    /// video id -> (feedback token, generation)
+    items: HashMap<String, (String, u64)>,
+    seq: u64,
+}
+
+impl PendingSignals {
+    fn arm(&mut self, id: &str, token: String) -> u64 {
+        self.seq += 1;
+        self.items.insert(id.to_string(), (token, self.seq));
+        self.seq
+    }
+
+    /// The token, if `seq` is still the pending signal of `id`; it is consumed.
+    fn take(&mut self, id: &str, seq: u64) -> Option<String> {
+        if self.items.get(id).map(|(_, s)| *s) != Some(seq) {
+            return None;
+        }
+        self.items.remove(id).map(|(token, _)| token)
+    }
+
+    fn cancel(&mut self, id: &str) {
+        self.items.remove(id);
+    }
+}
+
+impl Global for PendingSignals {}
+
+/// Writes a hide into `hidden_videos`.
+fn commit_hide(s: &mut store::Settings, id: &str, title: &str) {
+    if !s.hidden_videos.iter().any(|(i, _)| i == id) {
+        s.hidden_videos.push((id.to_string(), title.to_string()));
+    }
+}
+
 /// Hides a video from feeds; the toast's Undo brings it back.
 fn hide_video(v: &VideoItem, cx: &mut App) {
     let (id, title) = (v.id.clone(), v.title.clone());
@@ -330,19 +368,17 @@ fn hide_video(v: &VideoItem, cx: &mut App) {
         return;
     }
     crate::player::preview::stop(cx);
-    store::update_settings(|s| {
-        if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
-            s.hidden_videos.push((id.clone(), title));
-        }
-    });
+    store::update_settings(|s| commit_hide(s, &id, &title));
     let undo_id = id.clone();
     let undo: Arc<dyn Fn(&mut Window, &mut App)> = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
     toast_with_actions_for(cx, t("Video hidden"), vec![(t("Undo").into(), undo)], UNDO_TOAST);
     cx.refresh_windows();
 }
 
-/// Takes a video back out of `hidden_videos` (the toast's Undo).
+/// Takes a video back out of `hidden_videos` and calls off its account signal
+/// (the toast's Undo).
 fn unhide_video(id: &str, cx: &mut App) {
+    cx.default_global::<PendingSignals>().cancel(id);
     store::update_settings(|s| s.hidden_videos.retain(|(v, _)| v != id));
     cx.refresh_windows();
 }
@@ -358,9 +394,9 @@ fn hide_button_available(v: &VideoItem) -> bool {
     crate::api::history::Account::current().is_none() || can_hide_native(v)
 }
 
-/// youtube.com's "Hide"/"Not interested": sends the item's feedback token to
-/// the account, then removes the card locally with an Undo that only restores
-/// the card - the recommendation signal itself cannot be taken back.
+/// youtube.com's "Hide"/"Not interested": removes the card now, then sends the
+/// item's feedback token to the account once the Undo window is over. Undo
+/// cancels the signal before it leaves.
 fn hide_native(v: &VideoItem, cx: &mut App) {
     if !can_hide_native(v) || store::settings_snapshot().hidden_videos.iter().any(|(i, _)| *i == v.id) {
         return;
@@ -368,22 +404,23 @@ fn hide_native(v: &VideoItem, cx: &mut App) {
     let Some(account) = crate::api::history::Account::current() else { return };
     let token = v.feedback_token.clone().unwrap_or_default();
     let (id, title) = (v.id.clone(), v.title.clone());
+    crate::player::preview::stop(cx);
+    store::update_settings(|s| commit_hide(s, &id, &title));
+    let seq = cx.default_global::<PendingSignals>().arm(&id, token);
+    let undo_id = id.clone();
+    let undo: Arc<dyn Fn(&mut Window, &mut App)> = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
+    toast_with_actions_for(cx, t("Video hidden"), vec![(t("Undo").into(), undo)], UNDO_TOAST);
+    cx.refresh_windows();
     cx.spawn(async move |cx| {
+        // a little past the toast, so a click on Undo has surely been handled
+        cx.background_executor().timer(UNDO_TOAST + Duration::from_millis(250)).await;
+        let mut token = None;
+        let _ = cx.update(|cx| token = cx.default_global::<PendingSignals>().take(&id, seq));
+        let Some(token) = token else { return };
         let result = blocking(move || account.feedback(&token)).await;
-        let _ = cx.update(|cx| match result {
-            Ok(()) => {
-                store::update_settings(|s| {
-                    if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
-                        s.hidden_videos.push((id.clone(), title));
-                    }
-                });
-                let undo_id = id.clone();
-                let undo: Arc<dyn Fn(&mut Window, &mut App)> = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
-                toast_with_actions_for(cx, t("Video hidden"), vec![(t("Undo").into(), undo)], UNDO_TOAST);
-                cx.refresh_windows();
-            }
-            Err(_) => toast(cx, t("Something went wrong")),
-        });
+        if result.is_err() {
+            let _ = cx.update(|cx| toast(cx, t("Something went wrong")));
+        }
     })
     .detach();
 }
@@ -1254,4 +1291,27 @@ pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels
     let cols = if cfg > 0 { cfg } else { (((w + gap) / (min_card + gap)).floor() as usize).clamp(1, 6) };
     let card = (w - gap * (cols as f32 - 1.0)) / cols as f32;
     (cols, px(card.floor() - 1.0))
+}
+
+#[cfg(test)]
+mod hide_tests {
+    use super::PendingSignals;
+
+    #[test]
+    fn a_signal_can_only_be_taken_by_its_own_generation() {
+        let mut p = PendingSignals::default();
+        let first = p.arm("v1", "token-1".into());
+        let second = p.arm("v1", "token-2".into());
+        assert_eq!(p.take("v1", first), None, "the stale timer must not send");
+        assert_eq!(p.take("v1", second), Some("token-2".into()));
+        assert_eq!(p.take("v1", second), None, "a signal is sent once");
+    }
+
+    #[test]
+    fn undo_cancels_the_signal_before_it_is_sent() {
+        let mut p = PendingSignals::default();
+        let seq = p.arm("v1", "token".into());
+        p.cancel("v1");
+        assert_eq!(p.take("v1", seq), None);
+    }
 }

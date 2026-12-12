@@ -4449,10 +4449,14 @@ impl AppView {
                         d.child(
                             div()
                                 .id(SharedString::from(format!("toast-{id}")))
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_color(rgb(0x3ea6ff))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
                                 .hover(|s| s.underline())
+                                .child(undo_countdown(t.id, t.life, rgb(0x3ea6ff).into()))
                                 .child(label)
                                 .on_click(move |_, window, cx| {
                                     f(window, cx);
