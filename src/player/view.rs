@@ -438,7 +438,6 @@ impl PlayerView {
                         let ui = *cx.global::<crate::ui::app::UiState>();
                         let pl = v.player.read(cx);
                         s.idle_expand
-                            && !s.theater_mode
                             && !ui.fullscreen
                             && !ui.windowed
                             && !ui.shorts

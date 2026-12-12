@@ -761,7 +761,6 @@ impl WatchPage {
             && pl.error.is_none()
             && pl.init_error.is_none()
             && pl.video.is_some()
-            && !store::settings_snapshot().theater_mode
             && crate::ui::pip::handle(cx).is_none()
             && !self.comment_draft.is_some()
             && !self.live_chat_shown()
@@ -2096,7 +2095,6 @@ impl WatchPage {
 #[allow(clippy::too_many_arguments)]
 fn immersive_active(
     enabled: bool,
-    theater: bool,
     fullscreen: bool,
     windowed: bool,
     shorts: bool,
@@ -2112,7 +2110,6 @@ fn immersive_active(
     chat_shown: bool,
 ) -> bool {
     enabled
-        && !theater
         && !fullscreen
         && !windowed
         && !shorts
@@ -2143,7 +2140,6 @@ impl Render for WatchPage {
             let pl = player(cx).read(cx);
             immersive_active(
                 settings.idle_expand,
-                theater,
                 ui.fullscreen,
                 ui.windowed,
                 ui.shorts,
@@ -2573,26 +2569,26 @@ mod tests {
 
     #[test]
     fn immersive_predicate_gates() {
-        // (enabled, theater, fullscreen, windowed, shorts, pip, immersive, paused,
+        // (enabled, fullscreen, windowed, shorts, pip, immersive, paused,
         //  eof, audio_only, has_error, has_video, draft, chat_focused, chat_shown)
-        let base = [true, false, false, false, false, false, true, false, false, false, false, true, false, false, false];
+        let base = [true, false, false, false, false, true, false, false, false, false, true, false, false, false];
         let on = |over: &[(usize, bool)]| {
             let mut v = base;
             for (i, val) in over {
                 v[*i] = *val;
             }
-            immersive_active(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14])
+            immersive_active(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13])
         };
         assert!(on(&[]), "plain playing VOD engages");
-        assert!(!on(&[(14, true)]), "live chat open suppresses");
-        assert!(on(&[(14, false)]), "live chat collapsed (or VOD) engages");
-        assert!(!on(&[(12, true)]), "comment draft suppresses");
-        assert!(!on(&[(13, true)]), "focused chat input suppresses");
-        assert!(!on(&[(5, true)]), "PiP open suppresses");
-        assert!(!on(&[(7, true)]), "paused suppresses");
-        assert!(!on(&[(8, true)]), "EOF suppresses");
+        assert!(!on(&[(13, true)]), "live chat open suppresses");
+        assert!(on(&[(13, false)]), "live chat collapsed (or VOD) engages");
+        assert!(!on(&[(11, true)]), "comment draft suppresses");
+        assert!(!on(&[(12, true)]), "focused chat input suppresses");
+        assert!(!on(&[(4, true)]), "PiP open suppresses");
+        assert!(!on(&[(6, true)]), "paused suppresses");
+        assert!(!on(&[(7, true)]), "EOF suppresses");
         assert!(!on(&[(0, false)]), "setting off suppresses");
-        assert!(!on(&[(11, false)]), "no video suppresses");
+        assert!(!on(&[(10, false)]), "no video suppresses");
     }
 }
 
