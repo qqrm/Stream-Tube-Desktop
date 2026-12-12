@@ -6032,7 +6032,8 @@ impl Render for AppView {
                 self.mini_geom = clamp_mini(self.mini_geom, vp.width.into(), vp.height.into());
             }
             root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
-            root = root.children(self.render_panel_auto_overlay(window, cx));
+            // deferred: above the player's video, which `Shell` draws over this view
+            root = root.children(self.render_panel_auto_overlay(window, cx).map(deferred));
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(deferred));
         }
