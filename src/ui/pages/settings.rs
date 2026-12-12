@@ -808,7 +808,7 @@ impl SettingsPage {
             ))
             .child(row(
                 "Window above other apps while playing",
-                "Keep this window in front during playback; pausing releases it",
+                "Keep this window in front during playback; pausing releases it (Windows only for now)",
                 switch("on-top-playing", s.on_top_while_playing, |s, v| s.on_top_while_playing = v, cx),
                 cx,
             ))

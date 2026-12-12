@@ -325,6 +325,13 @@ impl ShortsPage {
 
     /// Loads comments for the current Short into the side panel.
     fn open_comments(&mut self, cx: &mut Context<Self>) {
+        if crate::store::settings_snapshot().hide_comments {
+            self.show_comments = false;
+            self.comments = None;
+            self.replies.clear();
+            cx.notify();
+            return;
+        }
         let Some(v) = self.list.get(self.idx) else { return };
         let id = v.id.clone();
         self.show_comments = true;
@@ -349,6 +356,11 @@ impl ShortsPage {
             // reply and like commands
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |t, cx| {
+                if crate::store::settings_snapshot().hide_comments {
+                    t.comments = None;
+                    t.replies.clear();
+                    return;
+                }
                 if t.comments_for == id {
                     let sort = t.meta.get(&id).map(|w| w.comments_sort.clone()).unwrap_or_default();
                     t.comments = Some(match res {
@@ -412,6 +424,10 @@ impl ShortsPage {
     }
 
     fn load_replies(&mut self, comment_id: String, token: String, cx: &mut Context<Self>) {
+        if crate::store::settings_snapshot().hide_comments {
+            self.replies.clear();
+            return;
+        }
         let append = matches!(self.replies.get(&comment_id), Some(Load::Ready(_)));
         if !append {
             self.replies.insert(comment_id.clone(), Load::Loading);

@@ -120,22 +120,25 @@ impl WatchPage {
                 PlayerEvent::ImmersiveChanged => {
                     if store::settings_snapshot().idle_expand {
                         cx.notify();
-                        // bounded redraw ticker for the 350ms stretch tween;
+                        // bounded redraw ticker for the 350ms stretch tween,
+                        // only on entry and only for the page actually shown;
                         // a persistent GPUI animation would keep requesting
                         // frames (and full re-renders) indefinitely
-                        cx.spawn(async move |this, cx| {
-                            for _ in 0..22 {
-                                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                                let alive = this.update(cx, |this, cx| {
-                                    cx.notify();
-                                    true
-                                });
-                                if !matches!(alive, Ok(true)) {
-                                    break;
+                        if player(cx).read(cx).immersive && crate::ui::app::showing_watch_page(&this.id, cx) {
+                            cx.spawn(async move |this, cx| {
+                                for _ in 0..22 {
+                                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                                    let alive = this.update(cx, |_, cx| {
+                                        cx.notify();
+                                        true
+                                    });
+                                    if !matches!(alive, Ok(true)) {
+                                        break;
+                                    }
                                 }
-                            }
-                        })
-                        .detach();
+                            })
+                            .detach();
+                        }
                     }
                 }
                 // Re-rendering the page lays out every comment, queue row and related
@@ -730,7 +733,17 @@ impl WatchPage {
         .detach();
     }
 
+    /// A comment composer is open on this page (the idle-tab sweep must
+    /// not unload the page out from under it).
+    pub(crate) fn has_comment_draft(&self) -> bool {
+        self.comment_draft.is_some()
+    }
+
     fn load_replies(&mut self, comment_id: String, token: String, cx: &mut Context<Self>) {
+        if store::settings_snapshot().hide_comments {
+            self.replies.clear();
+            return;
+        }
         let append = matches!(self.replies.get(&comment_id), Some(Load::Ready(_)));
         if !append {
             self.replies.insert(comment_id.clone(), Load::Loading);
@@ -738,6 +751,10 @@ impl WatchPage {
         cx.spawn(async move |this, cx| {
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |this, cx| {
+                if store::settings_snapshot().hide_comments {
+                    this.replies.clear();
+                    return;
+                }
                 match res {
                     Ok(p) => {
                         if let Some(Load::Ready((list, cont))) = this.replies.get_mut(&comment_id) {
@@ -1361,7 +1378,7 @@ impl WatchPage {
                 .into_any_element();
         }
         let Some(state) = &self.comments else {
-            return div().py_4().text_sm().text_color(p.text2).child(if w.comments_token.is_none() { translate("Comments are turned off.") } else { "" }).into_any_element();
+            return div().py_4().text_sm().text_color(p.text2).child(if w.comments_token.is_none() { translate("Comments are turned off.") } else { translate("Scroll down to load comments.") }).into_any_element();
         };
         let data = match state {
             Load::Loading => return spinner(cx).into_any_element(),
@@ -2050,8 +2067,28 @@ impl Render for WatchPage {
         let ui = *cx.global::<UiState>();
         let settings = store::settings_snapshot();
         let theater = settings.theater_mode;
+        // idle auto-expand state, computed first: while it is on, the page
+        // must not paginate (the immersive layout is one viewport tall, so
+        // near_bottom/scroll_past would stay true and happily fetch comment
+        // and related pages forever behind the stretched video)
+        let immersive = {
+            let pl = player(cx).read(cx);
+            settings.idle_expand
+                && !theater
+                && !ui.fullscreen
+                && !ui.windowed
+                && !ui.shorts
+                && pl.immersive
+                && !pl.paused
+                && !pl.eof
+                && !pl.audio_only
+                && pl.error.is_none()
+                && pl.video.is_some()
+                && self.comment_draft.is_none()
+                && !self.chat.as_ref().is_some_and(|c| c.input.read(cx).focus_handle(cx).is_focused(window))
+        };
         // infinite scroll: comments, then related
-        if near_bottom(&self.scroll, 600.0) {
+        if !immersive && near_bottom(&self.scroll, 600.0) {
             if let Some(Load::Ready(c)) = &self.comments {
                 if let (Some(tok), false) = (c.continuation.clone(), self.comments_more_loading) {
                     self.comments_more_loading = true;
@@ -2142,7 +2179,7 @@ impl Render for WatchPage {
         // lazy first comments page: don't fetch (or keep) comments until the
         // user scrolled past the player down to where they start; on short
         // pages they are on screen already and load at once
-        if !settings.hide_comments && self.comments.is_none() {
+        if !immersive && !settings.hide_comments && self.comments.is_none() {
             let tok = self.info.ready().and_then(|w| w.comments_token.clone());
             if let Some(tok) = tok {
                 if scroll_past(&self.scroll, f32::from(player_h)) {
@@ -2153,26 +2190,17 @@ impl Render for WatchPage {
                 }
             }
         }
-        // idle auto-expand: the controls hid while playing (see the player
-        // view's poke timer), so stretch the video over the whole window;
+        // idle auto-expand layout (state computed at the top of render):
         // entering animates from the normal player box, leaving (pointer
         // activity or pause) restores the page layout at once
-        let immersive = {
-            let pl = crate::player::controller::player(cx).read(cx);
-            settings.idle_expand
-                && !theater
-                && !ui.fullscreen
-                && !ui.windowed
-                && !ui.shorts
-                && pl.immersive
-                && !pl.paused
-                && !pl.audio_only
-                && pl.error.is_none()
-                && pl.video.is_some()
-        };
         if immersive {
             let (nw, nh) = (f32::from(primary_w), f32::from(player_h));
-            let (fw, fh) = (f32::from(vp.width) - 48., (f32::from(vp.height) - 80.).max(nh));
+            let fh = (f32::from(vp.height)
+                - 56.
+                - if ui.tab_bar_open { crate::ui::app::TAB_BAR_HEIGHT } else { 0. }
+                - 24.)
+            .max(nh);
+            let fw = f32::from(vp.width) - 48.;
             let nx = if two_col {
                 ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(24.)
             } else {

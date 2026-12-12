@@ -85,8 +85,6 @@ pub struct Player {
     /// idle auto-expand is on: the watch page stretches the video over the
     /// window (driven by the player view's poke timer, see `idle_expand`)
     pub immersive: bool,
-    /// bumped on every expand, so the stretch animation replays
-    pub immersive_serial: u64,
     /// when the current expand started (the stretch tween runs from here)
     pub immersive_since: Option<std::time::Instant>,
     pub buffering: bool,
@@ -313,7 +311,6 @@ impl Player {
             duration: 0.0,
             paused: true,
             immersive: false,
-            immersive_serial: 0,
             immersive_since: None,
             buffering: false,
             seeking: false,
