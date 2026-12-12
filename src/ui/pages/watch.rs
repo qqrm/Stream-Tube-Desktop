@@ -124,13 +124,19 @@ impl WatchPage {
                         // only on entry and only for the page actually shown;
                         // a persistent GPUI animation would keep requesting
                         // frames (and full re-renders) indefinitely
-                        if player(cx).read(cx).immersive && crate::ui::app::showing_watch_page(&this.id, cx) {
+                        if player(cx).read(cx).immersive
+                            && !this.comment_draft.is_some()
+                            && !this.live_chat_shown()
+                            && crate::ui::app::showing_watch_page(&this.id, cx)
+                        {
                             cx.spawn(async move |this, cx| {
                                 for _ in 0..22 {
                                     cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
                                     let alive = this.update(cx, |this, cx| {
                                         cx.notify();
                                         this.player.read(cx).immersive
+                                            && !this.comment_draft.is_some()
+                                            && !this.live_chat_shown()
                                     });
                                     if !matches!(alive, Ok(true)) {
                                         break;
@@ -737,6 +743,13 @@ impl WatchPage {
     /// not unload the page out from under it).
     pub(crate) fn has_comment_draft(&self) -> bool {
         self.comment_draft.is_some()
+    }
+
+    /// A live-chat panel is on screen (live videos only; ordinary videos
+    /// have a chat object too, but no panel is ever drawn for them).
+    pub(crate) fn live_chat_shown(&self) -> bool {
+        self.info.ready().is_some_and(|w| w.live_chat.is_some())
+            && self.chat.as_ref().is_some_and(|c| !c.hidden)
     }
 
     fn load_replies(&mut self, comment_id: String, token: String, cx: &mut Context<Self>) {
@@ -2061,6 +2074,45 @@ impl WatchPage {
     }
 }
 
+/// Whether the stretched (immersive) layout is in effect. Pure so the
+/// gating logic is testable without a window. `chat_shown` means a live
+/// chat panel is actually on screen (live videos only; ordinary videos
+/// have a chat object too, but no panel).
+#[allow(clippy::too_many_arguments)]
+fn immersive_active(
+    enabled: bool,
+    theater: bool,
+    fullscreen: bool,
+    windowed: bool,
+    shorts: bool,
+    pip_open: bool,
+    immersive: bool,
+    paused: bool,
+    eof: bool,
+    audio_only: bool,
+    has_error: bool,
+    has_video: bool,
+    draft_open: bool,
+    chat_input_focused: bool,
+    chat_shown: bool,
+) -> bool {
+    enabled
+        && !theater
+        && !fullscreen
+        && !windowed
+        && !shorts
+        && !pip_open
+        && immersive
+        && !paused
+        && !eof
+        && !audio_only
+        && !has_error
+        && has_video
+        && !draft_open
+        && !chat_input_focused
+        && !chat_shown
+}
+
 impl Render for WatchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::add(&crate::perf::PAGE_RENDERS, 1);
@@ -2074,23 +2126,23 @@ impl Render for WatchPage {
         // and related pages forever behind the stretched video)
         let immersive = {
             let pl = player(cx).read(cx);
-            settings.idle_expand
-                && !theater
-                && !ui.fullscreen
-                && !ui.windowed
-                && !ui.shorts
-                && pl.immersive
-                && !pl.paused
-                && !pl.eof
-                && !pl.audio_only
-                && pl.error.is_none()
-                && pl.video.is_some()
-                && self.comment_draft.is_none()
-                && !self.chat.as_ref().is_some_and(|c| {
-                    // a visible live-chat panel is part of the page, not the
-                    // video: stretching over it would hide the chat
-                    !c.hidden || c.input.read(cx).focus_handle(cx).is_focused(window)
-                })
+            immersive_active(
+                settings.idle_expand,
+                theater,
+                ui.fullscreen,
+                ui.windowed,
+                ui.shorts,
+                crate::ui::pip::handle(cx).is_some(),
+                pl.immersive,
+                pl.paused,
+                pl.eof,
+                pl.audio_only,
+                pl.error.is_some(),
+                pl.video.is_some(),
+                self.comment_draft.is_some(),
+                self.chat.as_ref().is_some_and(|c| c.input.read(cx).focus_handle(cx).is_focused(window)),
+                self.live_chat_shown(),
+            )
         };
         // infinite scroll: comments, then related
         if !immersive && near_bottom(&self.scroll, 600.0) {
@@ -2482,7 +2534,7 @@ pub(crate) fn reply_parents(list: &[Comment]) -> Vec<Option<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Comment, reply_parents};
+    use super::{Comment, immersive_active, reply_parents};
     fn c(author: &str, text: &str) -> Comment {
         Comment { author: author.into(), text: text.into(), ..Default::default() }
     }
@@ -2500,6 +2552,30 @@ mod tests {
         let p = reply_parents(&list);
         // index 3 is already three levels deep, so answers to it sit beside it
         assert_eq!(p, vec![None, Some(0), None, Some(1), None, Some(1), Some(1)]);
+    }
+
+    #[test]
+    fn immersive_predicate_gates() {
+        // (enabled, theater, fullscreen, windowed, shorts, pip, immersive, paused,
+        //  eof, audio_only, has_error, has_video, draft, chat_focused, chat_shown)
+        let base = [true, false, false, false, false, false, true, false, false, false, false, true, false, false, false];
+        let on = |over: &[(usize, bool)]| {
+            let mut v = base;
+            for (i, val) in over {
+                v[*i] = *val;
+            }
+            immersive_active(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14])
+        };
+        assert!(on(&[]), "plain playing VOD engages");
+        assert!(!on(&[(14, true)]), "live chat open suppresses");
+        assert!(on(&[(14, false)]), "live chat collapsed (or VOD) engages");
+        assert!(!on(&[(12, true)]), "comment draft suppresses");
+        assert!(!on(&[(13, true)]), "focused chat input suppresses");
+        assert!(!on(&[(5, true)]), "PiP open suppresses");
+        assert!(!on(&[(7, true)]), "paused suppresses");
+        assert!(!on(&[(8, true)]), "EOF suppresses");
+        assert!(!on(&[(0, false)]), "setting off suppresses");
+        assert!(!on(&[(11, false)]), "no video suppresses");
     }
 }
 

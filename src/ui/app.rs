@@ -383,7 +383,7 @@ pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
 /// is found by enumerating our own top-level windows and picking the
 /// largest visible non-tool one (tool windows are popups like PiP, which
 /// is topmost on its own; dialogs are smaller). Other platforms: no-op.
-fn set_main_window_on_top(on: bool) {
+fn set_main_window_on_top(on: bool) -> bool {
     #[cfg(windows)]
     {
         use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
@@ -409,24 +409,30 @@ fn set_main_window_on_top(on: bool) {
         unsafe extern "system" fn find_cb(hwnd: isize, _lparam: isize) -> i32 {
             let mut pid: u32 = 0;
             unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-            if pid != std::process::id() || unsafe { IsWindowVisible(hwnd) } == 0 {
+            if pid != std::process::id() {
+                return 1;
+            }
+            // The main window carries "<page> - Stream Tube" as its title:
+            // prefer it outright (even tray-hidden, where applicable
+            // becomes false rather than restyling some other window)
+            let mut title_buf = [0u16; 128];
+            let title_len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
+            if title_len > 0 {
+                let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+                if title.contains("Stream Tube") {
+                    if unsafe { IsWindowVisible(hwnd) } != 0 {
+                        FOUND.store(hwnd, Ordering::SeqCst);
+                    }
+                    return 0;
+                }
+            }
+            if unsafe { IsWindowVisible(hwnd) } == 0 {
                 return 1;
             }
             const GWL_EXSTYLE: i32 = -20;
             const WS_EX_TOOLWINDOW: isize = 0x80;
             if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW != 0 {
                 return 1;
-            }
-            // the main window carries "<page> - Stream Tube" as its title;
-            // prefer it outright over the largest-area fallback below
-            let mut title_buf = [0u16; 128];
-            let title_len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
-            if title_len > 0 {
-                let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
-                if title.contains("Stream Tube") {
-                    FOUND.store(hwnd, Ordering::SeqCst);
-                    return 0;
-                }
             }
             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
@@ -460,11 +466,15 @@ fn set_main_window_on_top(on: bool) {
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
+            true
+        } else {
+            false
         }
     }
     #[cfg(not(windows))]
     {
         let _ = on;
+        false
     }
 }
 
@@ -1337,9 +1347,11 @@ impl AppView {
             && matches!(self.route, Route::Watch { .. } | Route::Shorts(_))
             && playing_on_page
             && crate::ui::pip::owner(cx).is_none();
-        if on_top != self.on_top_applied {
+        // Commit only when the change was actually applied: with the
+        // window hidden in the tray there is no visible window to restyle,
+        // and committing would desync the state until the next transition.
+        if on_top != self.on_top_applied && set_main_window_on_top(on_top) {
             self.on_top_applied = on_top;
-            set_main_window_on_top(on_top);
         }
     }
 
@@ -2335,7 +2347,14 @@ impl AppView {
         // video), apply it directly instead of leaving it armed.
         if paused_after_build {
             let ent = player(cx);
-            if ent.read(cx).start_paused_for.is_some() {
+            let (armed, loading) = {
+                let pl = ent.read(cx);
+                (pl.start_paused_for.is_some(), pl.loading)
+            };
+            // play() sets loading synchronously and load_current consumes
+            // the intent on its loadfile; only when no load followed (the
+            // shared player was already on this video) pause directly
+            if armed && !loading {
                 ent.update(cx, |p, cx| {
                     p.start_paused_for = None;
                     p.set_paused(true, cx);

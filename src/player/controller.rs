@@ -2360,6 +2360,7 @@ impl Player {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.start_paused_for = None;
         self.playback_timing = None;
         self.keyboard_feedback = None;
         self.preloaded_until = 0.0;

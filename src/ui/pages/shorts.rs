@@ -403,6 +403,12 @@ impl ShortsPage {
         cx.spawn(async move |this, cx| {
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |t, cx| {
+                if crate::store::settings_snapshot().hide_comments {
+                    t.comments = None;
+                    t.replies.clear();
+                    t.comments_more = false;
+                    return;
+                }
                 t.comments_more = false;
                 if t.comments_for != id {
                     return;
@@ -446,6 +452,10 @@ impl ShortsPage {
         cx.spawn(async move |this, cx| {
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |t, cx| {
+                if crate::store::settings_snapshot().hide_comments {
+                    t.replies.clear();
+                    return;
+                }
                 // closed while loading: leave it closed
                 if !t.replies.contains_key(&comment_id) {
                     return;
