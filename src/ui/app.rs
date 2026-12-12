@@ -2967,6 +2967,25 @@ impl AppView {
         .detach();
     }
 
+    /// Navigate like a tab switch when the destination is already open
+    /// (Zen panel mode): never repurpose the current document tab for a
+    /// page that already has its own tab.
+    fn go_or_switch(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if store::settings_snapshot().vertical_tabs {
+            let found = self.tabs.iter().enumerate().find_map(|(i, t)| {
+                let r = if i == self.active_tab { &self.route } else { &t.route };
+                Self::same_tab_route(r, &route).then_some(i)
+            });
+            if let Some(i) = found {
+                if i != self.active_tab {
+                    self.switch_tab(i, window, cx);
+                }
+                return;
+            }
+        }
+        self.go(route, window, cx);
+    }
+
     /// The panel button beside the hamburger: a plain show/hide toggle for
     /// the whole panel (docked behaviour vs auto-hide is a Settings choice,
     /// like in Zen). In classic mode it collapses the sidebar to its rail
@@ -3006,10 +3025,26 @@ impl AppView {
                     app.update(cx, |a, cx| a.new_tab(Route::Home, true, window, cx));
                 }
             }),
-            MenuItem::new("history", t("History"), |window, cx| navigate(Route::History, window, cx)),
-            MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
-            MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
-            MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
+            MenuItem::new("history", t("History"), |window, cx| {
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| a.go_or_switch(Route::History, window, cx));
+                }
+            }),
+            MenuItem::new("list-video", t("Playlists"), |window, cx| {
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| a.go_or_switch(Route::Library, window, cx));
+                }
+            }),
+            MenuItem::new("download", t("Downloads"), |window, cx| {
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| a.go_or_switch(Route::Downloads, window, cx));
+                }
+            }),
+            MenuItem::new("settings", t("Settings"), |window, cx| {
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| a.go_or_switch(Route::Settings, window, cx));
+                }
+            }),
         ];
         if s.vertical_tabs {
             // show/hide lives on the panel button; the menu only carries the
@@ -3536,7 +3571,7 @@ impl AppView {
                         .gap_1()
                         .pt_1()
                         .child(icon_button("lp-new-rail", "plus", cx).on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))))
-                        .child(icon_button("lp-settings-rail", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))),
+                        .child(icon_button("lp-settings-rail", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go_or_switch(Route::Settings, window, cx)))),
                 );
             if s.sidebar_hover {
                 return div()
@@ -3596,7 +3631,7 @@ impl AppView {
                             .child(icon("plus").size_4().text_color(p.text2))
                             .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
                     )
-                    .child(icon_button("left-panel-settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))),
+                    .child(icon_button("left-panel-settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go_or_switch(Route::Settings, window, cx)))),
             );
         if let Some(mini) = self.render_tab_mini_player(cx) {
             col = col.child(div().mx_1().mt_2().h(px(1.)).bg(p.border)).child(mini);
@@ -4695,7 +4730,7 @@ impl AppView {
                                     if window.modifiers().secondary(cx) {
                                         this.new_tab(Route::Subscriptions, false, window, cx);
                                     } else {
-                                        this.go(Route::Subscriptions, window, cx);
+                                        this.go_or_switch(Route::Subscriptions, window, cx);
                                     }
                                 }
                             }))
