@@ -174,6 +174,9 @@ fn mark_runtime_failed(path: &PathBuf) {
     if !failed.contains(path) {
         failed.push(path.clone());
     }
+    drop(failed);
+    // otherwise `runtime()` keeps handing out the cached failure forever
+    *RUNTIME.lock() = None;
 }
 
 fn find_runtime() -> Option<Runtime> {
@@ -279,6 +282,24 @@ fn solved_cache() -> &'static SolvedCache {
     C.get_or_init(Default::default)
 }
 
+/// Builds the solver program: the lib script (which bundles the core's
+/// dependencies onto `globalThis.lib`), then the core behind a require
+/// shim serving from there. The core loads its bundled dependencies
+/// (meriyah, astring) with `require(...)`: an external Node.js has no
+/// node_modules for them (MODULE_NOT_FOUND) and QuickJS has no require
+/// at all, so the shim makes every runtime behave the same. The core's
+/// export shape depends on the environment it detects (a direct
+/// function, or `{ default }` when a require is present), hence the
+/// normalization on return.
+fn solver_program(lib: &str, core: &str, data: &Value) -> Result<String> {
+    Ok(format!(
+        "{}\nObject.assign(globalThis, lib);\nglobalThis.__jsc = (function (require) {{\n{}\nreturn typeof jsc === \"function\" ? jsc : jsc.default;\n}})(function (id) {{ return globalThis.lib[id]; }});\nconsole.log(JSON.stringify(globalThis.__jsc({})));\n",
+        lib,
+        core,
+        serde_json::to_string(data)?
+    ))
+}
+
 /// Solves `n` and signature challenges against the given player. Results are
 /// cached per player, so a video whose challenges were seen before costs no
 /// process start.
@@ -319,19 +340,7 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
         requests.push(json!({ "type": "sig", "challenges": todo_sig }));
     }
     let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
-    // The solver core loads its bundled dependencies (meriyah, astring)
-    // with `require(...)`. An external Node.js has no node_modules for
-    // them (MODULE_NOT_FOUND) and QuickJS has no require at all, while
-    // the lib script already bundles both onto `globalThis.lib`: run the
-    // core behind a require shim that serves from there, uniformly on
-    // every runtime. With a require present the core's export takes the
-    // CJS shape ({ default }), hence the normalization on return.
-    let program = format!(
-        "{}\nObject.assign(globalThis, lib);\nglobalThis.__jsc = (function (require) {{\n{}\nreturn typeof jsc === \"function\" ? jsc : jsc.default;\n}})(function (id) {{ return globalThis.lib[id]; }});\nconsole.log(JSON.stringify(globalThis.__jsc({})));\n",
-        scripts.0,
-        scripts.1,
-        serde_json::to_string(&data)?
-    );
+    let program = solver_program(&scripts.0, &scripts.1, &data)?;
     let t = Instant::now();
     // An external runtime that cannot run the solver (missing dependency,
     // broken install) must not take the TV client down with it: retry once
@@ -506,6 +515,18 @@ mod tests {
         assert!(err.contains("QuickJS failed"), "{err}");
     }
 
+    /// The program builder serves the core's bundled deps through the
+    /// require shim, in an engine with no module loader at all.
+    #[test]
+    fn solver_program_serves_bundled_deps_via_require_shim() {
+        let lib = "globalThis.lib = { meriyah: { parse: function (x) { return 'parsed:' + x; } }, astring: {} };";
+        let core = "var jsc = function (d) { var m = require('meriyah'); return { got: m.parse(d.x) }; };";
+        let program = solver_program(lib, core, &json!({ "x": 7 })).unwrap();
+        let out = run_embedded(program).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["got"], "parsed:7");
+    }
+
     #[test]
     #[ignore = "needs network"]
     fn solves_live_challenges() {
@@ -523,7 +544,7 @@ mod tests {
         let p = player().unwrap();
         let scripts = scripts().unwrap();
         let data = json!({ "type": "player", "player": p.js, "requests": [{ "type": "n", "challenges": ["Ah-_xXRqTGCumKp9a"] }], "output_preprocessed": false });
-        let program = format!("{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n", scripts.0, scripts.1, data);
+        let program = solver_program(&scripts.0, &scripts.1, &data).unwrap();
         let t = Instant::now();
         let out = run_embedded(program).unwrap();
         println!("{out} in {:?}", t.elapsed());
