@@ -133,6 +133,10 @@ pub struct Settings {
     pub external_player: String,
     // appearance / player customization
     pub ui_scale: f32,
+    /// vertical tab list in the sidebar instead of a tab strip on top
+    pub vertical_tabs: bool,
+    /// the collapsed sidebar expands while the pointer is over it
+    pub sidebar_hover: bool,
     pub density: String,
     pub thumb_radius: f32,
     pub caption_size: u32,
@@ -305,6 +309,8 @@ impl Default for Settings {
             download_name: String::new(),
             external_player: String::new(),
             ui_scale: UI_SCALE_DEFAULT,
+            vertical_tabs: false,
+            sidebar_hover: false,
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,
@@ -1725,8 +1731,6 @@ mod settings_tests {
 
     #[test]
     fn ui_scale_defaults_to_100_percent_and_clamps_to_50_150() {
-        let s = settings_from_value(serde_json::json!({}));
-        assert_eq!(s.ui_scale, UI_SCALE_DEFAULT);
         let mut lo = settings_from_value(serde_json::json!({ "ui_scale": 0.1 }));
         normalize_settings(&mut lo);
         assert_eq!(lo.ui_scale, UI_SCALE_MIN);

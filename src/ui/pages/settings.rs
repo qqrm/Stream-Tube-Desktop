@@ -763,6 +763,18 @@ impl SettingsPage {
                 switch("tbar", s.always_show_tab_bar, |s, v| s.always_show_tab_bar = v, cx),
                 cx,
             ))
+            .child(row(
+                "Vertical tabs",
+                "Stack the tabs in the sidebar instead of a strip above the page",
+                switch("vtabs", s.vertical_tabs, |s, v| s.vertical_tabs = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Expand the sidebar on hover",
+                "The collapsed sidebar opens while the pointer is over it",
+                switch("shover", s.sidebar_hover, |s, v| s.sidebar_hover = v, cx),
+                cx,
+            ))
             .when(cfg!(windows), |card| card.child(row(
                 "Minimize to tray",
                 "Keep Stream Tube open in the Windows notification area when you minimize or close it",
