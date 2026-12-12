@@ -783,10 +783,6 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
-        MenuItem::new("history", t("History"), |window, cx| navigate(Route::History, window, cx)),
-        MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
-        MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
-        MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
         MenuItem::new("refresh-cw", t("Sync subscriptions"), |_, cx| {
             cx.spawn(async move |cx| {
                 let res = blocking(crate::api::auth::sync_subscriptions).await;
@@ -2794,10 +2790,9 @@ impl AppView {
         Some(strip.into_any_element())
     }
 
-    /// The browser tab bar: a separate vertical column of open tabs, next to
-    /// (not inside) the page sidebar, with a mini-player for the latest
-    /// playing video pinned at its bottom.
-    fn render_browser_tab_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The open-tab rows of the left panel: icon-only when compact (panel
+    /// rail), icon + label + close/pin affordances when expanded.
+    fn render_panel_tab_rows(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         let m = move |v: f32| px(v * scale);
@@ -2825,6 +2820,28 @@ impl AppView {
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
+            if compact {
+                col = col.child(
+                    div()
+                        .id(("vtab", id))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(m(34.).max(px(24.)))
+                        .w_full()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .when(active, |d| d.bg(p.surface2))
+                        .when(!active, |d| d.hover(|d| d.bg(p.hover)))
+                        .child(icon(Self::tab_icon(&route)).size_4().text_color(if active { p.accent } else { p.text2 }))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                this.switch_tab(i, window, cx);
+                            }
+                        })),
+                );
+                continue;
+            }
             let playing = match &route {
                 Route::Watch { id, .. } => playing_by_video.get(id).copied(),
                 Route::Shorts(Some(id)) => playing_by_video.get(id).copied(),
@@ -2940,39 +2957,207 @@ impl AppView {
                     }),
             );
         }
-        let list = div()
-            .id("browser-tabs-list")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_1()
-            .overflow_y_scroll()
-            .child(col);
-        let mut outer = div()
-            .id("browser-tabs")
+        col.into_any_element()
+    }
+
+    /// The single left panel (Zen mode): fixed main destinations on top
+    /// (Subscriptions pinned, Shorts; no Home), the library block below
+    /// (History, Playlists, Watch Later, Favorites, Liked, Downloads),
+    /// the scrollable open-tab list underneath, and new-tab / Settings /
+    /// mini-player at the bottom. Collapsed is an icon rail of the same.
+    fn render_left_panel(&mut self, force_expanded: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = pal(cx);
+        let route = self.route.clone();
+        let s = store::settings_snapshot();
+        let ui = *cx.global::<UiState>();
+        let expanded = force_expanded || ui.sidebar_open || (s.sidebar_hover && ui.sidebar_hover);
+        let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let m = move |v: f32| px(v * scale);
+        let incognito = crate::incognito::active();
+        let account = !incognito && self.yt_playlist_session.is_some();
+        let fav_account = self
+            .yt_playlists
+            .as_deref()
+            .and_then(account_favorites)
+            .map(|f| Route::Playlist(f.id.clone()));
+        let local_playlists = if incognito { Vec::new() } else { self.sidebar_data().playlists };
+        let wl_target = if account {
+            Route::Playlist("WL".into())
+        } else {
+            local_playlists
+                .iter()
+                .find(|pl| pl.name == "Watch later")
+                .map(|pl| Route::LocalPlaylist(pl.id))
+                .unwrap_or_else(|| Route::Playlist("WL".into()))
+        };
+        let fav_target = fav_account
+            .or_else(|| local_playlists.iter().find(|pl| pl.name == "Favorites").map(|pl| Route::LocalPlaylist(pl.id)));
+        if !expanded {
+            // compact rail of the same panel
+            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
+                Self::bind_sidebar_nav(
+                    div()
+                        .id(id)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1p5()
+                        .py_3p5()
+                        .w_full()
+                        .px_1()
+                        .rounded_xl()
+                        .cursor_pointer()
+                        .when(active, |d| d.bg(p.chip))
+                        .hover(move |s| s.bg(p.hover))
+                        .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
+                        .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label)),
+                    r,
+                    None,
+                    cx,
+                )
+            };
+            let rail_col = div()
+                .id("left-panel-rail")
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_1()
+                .w(spx(COLLAPSED_SIDEBAR_WIDTH).max(px(52.)))
+                .h_full()
+                .px_1()
+                .pt_1()
+                .bg(p.bg)
+                .border_r_1()
+                .border_color(p.border)
+                .when(!s.hide_subscriptions_section, |d| d.child(rail("lp-r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
+                .when(!s.hide_shorts, |d| d.child(rail("lp-r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+                .child(div().mx_2().my_2().h(px(1.)).bg(p.border))
+                .child(rail("lp-r-hist", "history", "History", Route::History, route == Route::History, cx))
+                .child(rail("lp-r-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx))
+                .child(rail("lp-r-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, cx))
+                .when(fav_target.is_some(), |d| {
+                    let fr = fav_target.clone().unwrap();
+                    d.child(rail("lp-r-fav", "bookmark", "Favorites", fr.clone(), route == fr, cx))
+                })
+                .when(account, |d| d.child(rail("lp-r-liked", "thumbs-up", "Liked", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), cx)))
+                .child(rail("lp-r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+                .child(div().mx_2().my_2().h(px(1.)).bg(p.border))
+                .child(
+                    div()
+                        .id("left-panel-tabs-rail")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .gap_1()
+                        .overflow_y_scroll()
+                        .child(self.render_panel_tab_rows(true, cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .pt_1()
+                        .child(icon_button("lp-new-rail", "plus", cx).on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))))
+                        .child(icon_button("lp-settings-rail", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))),
+                );
+            if s.sidebar_hover {
+                return div()
+                    .id("left-panel-hover-zone")
+                    .flex()
+                    .flex_none()
+                    .h_full()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_sidebar_hover(*hovered, cx)))
+                    .child(rail_col)
+                    .into_any_element();
+            }
+            return rail_col.into_any_element();
+        }
+        // one row: icon (or avatar) + label, YouTube-like density
+        let row = |id: SharedString, lead: AnyElement, label: String, active: bool| {
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_5()
+                .px_3()
+                .h(spx(38.).max(px(26.)))
+                .rounded_lg()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(p.text)
+                .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
+                .hover(move |s| s.bg(p.hover))
+                .child(div().flex().flex_none().items_center().justify_center().size(spx(24.).max(px(16.))).child(lead))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+        };
+        let ic = |name: &str, active: bool| -> AnyElement {
+            icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
+        };
+        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
+            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
+        };
+        let sep = || div().flex_none().mx_3().my_2().h(px(1.)).bg(p.border);
+        let mut col = div()
+            .id("left-panel")
             .flex()
             .flex_col()
             .flex_none()
-            .w(m(208.).max(px(168.)))
+            .w(m(232.).max(px(168.)))
             .h_full()
             .px_2()
-            .pt_2()
+            .pt_1()
             .pb_2()
             .bg(p.bg)
             .border_r_1()
-            .border_color(p.border)
-            .child(list)
-            .child(div().mx_1().my_2().h(px(1.)).bg(p.border))
+            .border_color(p.border);
+        if !s.hide_subscriptions_section {
+            col = col.child(Self::bind_sidebar_nav(
+                row("lp-subs".into(), ic("tv", route == Route::Subscriptions), t("Subscriptions").to_string(), route == Route::Subscriptions)
+                    .child(icon("pin").size_3p5().text_color(p.accent)),
+                Route::Subscriptions,
+                None,
+                cx,
+            ));
+        }
+        col = col
+            .when(!s.hide_shorts, |d| d.child(entry("lp-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+            .child(sep())
+            .child(entry("lp-hist", "history", "History", Route::History, route == Route::History, cx))
+            .child(entry("lp-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx))
+            .child(entry("lp-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, cx))
+            .when(fav_target.is_some(), |d| {
+                let fr = fav_target.clone().unwrap();
+                d.child(entry("lp-fav", "bookmark", "Favorites", fr.clone(), route == fr, cx))
+            })
+            .when(account, |d| d.child(entry("lp-liked", "thumbs-up", "Liked videos", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), cx)))
+            .child(entry("lp-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+            .child(sep())
+            .child(
+                div()
+                    .id("left-panel-tabs")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .child(self.render_panel_tab_rows(false, cx)),
+            )
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap_1()
+                    .pt_2()
                     .child(
                         div()
-                            .id("browser-tab-new")
+                            .id("left-panel-new")
                             .flex()
                             .flex_1()
                             .items_center()
@@ -2984,12 +3169,22 @@ impl AppView {
                             .child(icon("plus").size_4().text_color(p.text2))
                             .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
                     )
-                    .child(icon_button("browser-tab-settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))),
+                    .child(icon_button("left-panel-settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))),
             );
         if let Some(mini) = self.render_tab_mini_player(cx) {
-            outer = outer.child(div().mx_1().mt_2().h(px(1.)).bg(p.border)).child(mini);
+            col = col.child(div().mx_1().mt_2().h(px(1.)).bg(p.border)).child(mini);
         }
-        outer.into_any_element()
+        if s.sidebar_hover && !ui.sidebar_open {
+            return div()
+                .id("left-panel-hover-zone")
+                .flex()
+                .flex_none()
+                .h_full()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_sidebar_hover(*hovered, cx)))
+                .child(col)
+                .into_any_element();
+        }
+        col.into_any_element()
     }
 
     /// Which tab owns a video: by its live route, its parked playback
@@ -4010,7 +4205,9 @@ impl AppView {
                     ),
             )
             // Native caption hit testing must leave the controls clickable.
-            .child(drag_gap("drag-l").flex_1().min_w(spx(8.)))
+            // Only a narrow spacer here: the search box sits right after the
+            // wordmark, and the one real drag area is to its right.
+            .child(drag_gap("drag-l").w(spx(12.)))
             .child(
                 div()
                     .relative()
@@ -4545,14 +4742,18 @@ impl AppView {
             return None;
         }
         let p = pal(cx);
-        let side = self.render_sidebar(true, cx);
+        let side = if store::settings_snapshot().vertical_tabs {
+            self.render_left_panel(true, cx)
+        } else {
+            self.render_sidebar(true, cx)
+        };
         Some(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .top(spx(56.))
+                .top(spx(44.))
                 // like youtube.com, the menu slides in over a fading scrim (the animations
                 // run once per opening: a closed drawer drops their state)
                 .child(
@@ -5383,7 +5584,10 @@ impl Render for AppView {
         if fullscreen {
             root = root.child(page_area.size_full());
         } else {
-            let sidebar = if is_watch || vp.width < spx(NO_SIDEBAR_BELOW) {
+            let sidebar = if self.browser_tab_bar_shown(cx) {
+                // Zen mode: one left panel (main + library + open tabs)
+                Some(self.render_left_panel(false, cx))
+            } else if is_watch || vp.width < spx(NO_SIDEBAR_BELOW) {
                 // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
                 None
             } else {
@@ -5420,13 +5624,11 @@ impl Render for AppView {
                             .on_click(|_, _, cx| set_incognito(false, cx)),
                     )
             });
-            let browser_tabs = self.browser_tab_bar_shown(cx).then(|| self.render_browser_tab_bar(cx));
             root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).children(incognito_banner).child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .children(browser_tabs)
                     .children(sidebar)
                     .child(page_area.flex_1().min_w_0().h_full()),
             );
