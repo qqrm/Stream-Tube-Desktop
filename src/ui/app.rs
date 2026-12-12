@@ -160,7 +160,20 @@ pub fn route_from_link(arg: &str) -> Option<Route> {
     let param = |key: &str| {
         arg.split(['?', '&', '#']).skip(1).find_map(|kv| kv.strip_prefix(key).and_then(|v| v.strip_prefix('='))).map(str::to_string)
     };
-    search_arg.map(Route::Search).or_else(|| {
+    // Path-only pages a browser would open for a YouTube link: the home page,
+    // the subscription/history/library feeds and the Shorts index. Only for
+    // real URLs (`://` present) so a bare word or an empty launch argument
+    // still yields no route and the configured start page wins.
+    let path = arg.split_once("://").map(|(_, after)| {
+        let p = after.split_once('/').map(|(_, p)| format!("/{p}")).unwrap_or_else(|| "/".to_string());
+        p.split(['?', '#']).next().unwrap_or("").trim_end_matches('/').to_string()
+    });
+    search_arg.map(Route::Search).or_else(|| match path.as_deref() {
+        Some("/feed/subscriptions") => Some(Route::Subscriptions),
+        Some("/feed/history") => Some(Route::History),
+        Some("/feed/library") => Some(Route::Library),
+        _ => None,
+    }).or_else(|| {
         innertube::parse_youtube_url(&arg).map(|r| match r {
             // a shared position (t=90, t=1m30s) and the playlist it's played from
             innertube::ResolvedUrl::Video(id) => Route::Watch {
@@ -171,6 +184,10 @@ pub fn route_from_link(arg: &str) -> Option<Route> {
             innertube::ResolvedUrl::Channel(id) => Route::Channel(id),
             innertube::ResolvedUrl::Playlist(id) => Route::Playlist(id),
         })
+    }).or_else(|| match path.as_deref() {
+        Some("") => Some(Route::Home),
+        Some("/shorts") => Some(Route::Shorts(None)),
+        _ => None,
     })
 }
 
@@ -211,6 +228,20 @@ mod link_tests {
         assert!(matches!(r, Some(Route::Watch { start: None, playlist: None, .. })), "{r:?}");
         assert_eq!(parse_link_time("1h2m3s"), Some(3723.0));
         assert_eq!(parse_link_time("abc"), None);
+    }
+
+    #[test]
+    fn feed_and_home_links_open_their_pages() {
+        assert!(matches!(route_from_link("https://www.youtube.com/"), Some(Route::Home)));
+        assert!(matches!(route_from_link("https://www.youtube.com"), Some(Route::Home)));
+        assert!(matches!(route_from_link("streamtube://open?url=https%3A%2F%2Fwww.youtube.com%2Ffeed%2Fsubscriptions"), Some(Route::Subscriptions)));
+        assert!(matches!(route_from_link("https://www.youtube.com/feed/history"), Some(Route::History)));
+        assert!(matches!(route_from_link("https://www.youtube.com/feed/library"), Some(Route::Library)));
+        assert!(matches!(route_from_link("https://www.youtube.com/shorts"), Some(Route::Shorts(None))));
+        assert!(matches!(route_from_link("https://www.youtube.com/shorts/"), Some(Route::Shorts(None))));
+        // no link (or not a URL) means no route: the configured start page wins
+        assert_eq!(route_from_link(""), None);
+        assert_eq!(route_from_link("subscriptions"), None);
     }
 }
 
@@ -1532,7 +1563,11 @@ impl AppView {
         cx.set_global(crate::ui::slot::MiniSlot::default());
         cx.set_global(crate::ui::slot::PageClip::default());
         // a YouTube link passed on the command line opens directly
-        let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
+        let launch_arg = std::env::args().nth(1).unwrap_or_default();
+        let arg_route = route_from_link(&launch_arg);
+        // channel handles are not routable locally; resolve them after the
+        // window is up (the running-instance path does the same in main.rs)
+        let resolve_launch = arg_route.is_none() && (launch_arg.contains("youtube.com/") || launch_arg.contains("youtu.be/"));
         let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
             "subscriptions" => Route::Subscriptions,
             "history" => Route::History,
@@ -1541,6 +1576,24 @@ impl AppView {
         crate::perf::mark("app shell");
         let page = build_page(&start, window, cx);
         super::history::refresh_current(cx, false);
+        if resolve_launch {
+            let url = crate::links::normalize(&launch_arg);
+            cx.spawn(async move |_, cx| {
+                if let Ok(resolved) = blocking(move || innertube::resolve_url(&url)).await {
+                    let route = match resolved {
+                        innertube::ResolvedUrl::Video(id) => Route::Watch { id, playlist: None, start: None },
+                        innertube::ResolvedUrl::Channel(id) => Route::Channel(id),
+                        innertube::ResolvedUrl::Playlist(id) => Route::Playlist(id),
+                    };
+                    let _ = cx.update(|cx| {
+                        if let Some(w) = cx.active_window() {
+                            let _ = w.update(cx, |_, window, cx| navigate(route, window, cx));
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(super::history::REFRESH_INTERVAL).await;
             if this.update(cx, |_, cx| super::history::refresh_current(cx, false)).is_err() {
