@@ -226,13 +226,13 @@ fn caption_preview(s: &Settings) -> AnyElement {
         .py_0p5()
         .font_family(crate::player::controller::caption_font(&s.caption_font))
         // the player's caption size is for a 720p frame; this box is about a third of that
-        .text_size(px(s.caption_size as f32 * 0.45))
+        .text_size(spx(s.caption_size as f32 * 0.45))
         .text_color(rgba(s.caption_color, s.caption_opacity))
         .when(s.caption_background, |d| d.bg(rgba(s.caption_bg_color, s.caption_bg_opacity)))
         .child(t("Captions look like this"));
     div()
-        .w(px(320.))
-        .h(px(90.))
+        .w(spx(320.))
+        .h(spx(90.))
         .flex()
         .items_end()
         .justify_center()
@@ -302,7 +302,7 @@ fn row_text(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> Div
                 .flex_1()
                 // lets a long description wrap instead of widening the page,
                 // but never narrower than this
-                .min_w(px(240.))
+                .min_w(spx(240.))
                 .gap_0p5()
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title.to_string()))
                 .when(!desc.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(desc.to_string()))),
@@ -343,12 +343,12 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .id(id)
         .flex_none()
         .relative()
-        .w(px(40.))
-        .h(px(22.))
+        .w(spx(40.))
+        .h(spx(22.))
         .rounded_full()
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
-        .child(div().absolute().top(px(3.)).left(if on { px(21.) } else { px(3.) }).size(px(16.)).rounded_full().bg(white()))
+        .child(div().absolute().top(spx(3.)).left(if on { spx(21.) } else { spx(3.) }).size(spx(16.)).rounded_full().bg(white()))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| set(s, !on));
             after_change(id, window, cx);
@@ -358,7 +358,7 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
 /// Inline segmented control, for settings with a few (3 or fewer) options.
 fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &str)], cur: T, set: fn(&mut Settings, T), cx: &App) -> Div {
     let p = pal(cx);
-    let mut d = div().flex().flex_none().p(px(3.)).gap(px(2.)).rounded_lg().bg(p.chip);
+    let mut d = div().flex().flex_none().p(spx(3.)).gap(spx(2.)).rounded_lg().bg(p.chip);
     for (i, (v, label)) in options.iter().enumerate() {
         let v2 = v.clone();
         let active = *v == cur;
@@ -366,7 +366,7 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
             div()
                 .id(SharedString::from(format!("{id}-{i}")))
                 .px_3()
-                .h(px(28.))
+                .h(spx(28.))
                 .flex()
                 .items_center()
                 .rounded_md()
@@ -393,9 +393,9 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
         d = d.child(
             div()
                 .id(SharedString::from(format!("accent-{name}")))
-                .size(px(28.))
+                .size(spx(28.))
                 .rounded_full()
-                .p(px(3.))
+                .p(spx(3.))
                 .border_2()
                 .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
                 .cursor_pointer()
@@ -412,7 +412,7 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
 
 fn text_field(st: &Entity<InputState>, w: f32, cx: &App) -> impl IntoElement {
     let p = pal(cx);
-    div().w(px(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
+    div().w(spx(w)).px_3().py_1().rounded_lg().border_1().border_color(p.border).bg(p.bg).child(Input::new(st).appearance(false))
 }
 
 impl SettingsPage {
@@ -448,7 +448,7 @@ impl SettingsPage {
     fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
-        let mut el = div().relative().flex_none().w(px(width)).child(
+        let mut el = div().relative().flex_none().w(spx(width)).child(
             div()
                 .id(id)
                 .flex()
@@ -478,7 +478,7 @@ impl SettingsPage {
                 .flex()
                 .flex_col()
                 // short enough to fit above or below the button in any window
-                .max_h(px(340f32.min(f32::from(cx.global::<crate::ui::app::UiState>().viewport.height) * 0.5 - 48.).max(120.)))
+                .max_h(spx(340.).min(cx.global::<crate::ui::app::UiState>().viewport.height * 0.5 - spx(48.)).max(spx(120.)))
                 .overflow_y_scroll()
                 .py_1()
                 .rounded_lg()
@@ -520,14 +520,14 @@ impl SettingsPage {
             let list = list.with_animation(
                 SharedString::from(format!("{id}-in")),
                 Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()),
-                |d, t| d.opacity(t).mt(px((1. - t) * -6.)),
+                |d, t| d.opacity(t).mt(spx((1. - t) * -6.)),
             );
             // Anchored at the button: the list opens below it, or above it when
             // the window has no room below. The 40px top padding is the button's
             // height, so in either case the list sits just beside the button.
             el = el.child(
                 div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
+                    deferred(anchored().child(div().w(spx(width)).pt(spx(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
                         .with_priority(5),
                 ),
             );
@@ -1123,7 +1123,7 @@ impl SettingsPage {
             )
             .child(
                 card(cx)
-                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(px(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
+                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(spx(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
                     .child(div().py_3().child(kw)),
             )
             .child(
@@ -1438,7 +1438,7 @@ impl Render for SettingsPage {
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(px(240.)).flex_none().child(
+        let mut nav = div().flex().flex_col().gap_1().w(spx(240.)).flex_none().child(
             div()
                 .flex()
                 .items_center()
@@ -1511,7 +1511,7 @@ impl Render for SettingsPage {
             QUERY.with(|q| q.borrow_mut().clear());
             return page_scroll("settings-scroll", &self.scroll).child(
                 div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+                    div().flex().flex_col().gap_4().flex_1().max_w(spx(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
                 ),
             );
         }
@@ -1536,7 +1536,7 @@ impl Render for SettingsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .flex_1().max_w(px(860.))
+                    .flex_1().max_w(spx(860.))
                     .min_w_0()
                     .child(section_title(title, cx).text_2xl())
                     .child(content),
@@ -1557,9 +1557,9 @@ fn fetch_progress(id: &'static str, f: crate::downloads::ToolFetch, cx: &App) ->
         .flex()
         .flex_col()
         .gap_1()
-        .w(px(180.))
+        .w(spx(180.))
         .child(div().text_sm().text_color(p.text2).child(label))
-        .child(div().h(px(4.)).w_full().rounded_full().bg(p.hover).child(div().h_full().w(relative(frac)).rounded_full().bg(p.accent)))
+        .child(div().h(spx(4.)).w_full().rounded_full().bg(p.hover).child(div().h_full().w(relative(frac)).rounded_full().bg(p.accent)))
         .into_any_element()
 }
 

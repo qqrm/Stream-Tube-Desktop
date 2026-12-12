@@ -172,7 +172,7 @@ enum FeedRow {
 }
 
 fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: Pixels, rem: Pixels, cx: &App) -> Vec<FeedRow> {
-    let shorts_count = ((f32::from(width + rem) / f32::from(px(200.) + rem)).ceil() as usize).clamp(1, 8);
+    let shorts_count = ((f32::from(width + rem) / f32::from(spx(200.) + rem)).ceil() as usize).clamp(1, 8);
     let row_gap = grid_row_gap();
     let section_gap = rem * 2.0;
     let mut cards = Vec::new();
@@ -238,7 +238,7 @@ fn render_feed_row(row: &FeedRow, items: &[Item], card_width: Pixels, cx: &mut A
                 .pb(*gap)
                 .child(div().flex().items_center().gap_2().child(icon("zap").text_color(p.accent)).child(section_title("Shorts", cx)))
                 .child(div().flex().gap_4().overflow_hidden().children(
-                    indices.iter().filter_map(|&index| items[index].as_video()).map(|video| shorts_card(video, px(200.), cx)),
+                    indices.iter().filter_map(|&index| items[index].as_video()).map(|video| shorts_card(video, spx(200.), cx)),
                 ))
                 .into_any_element()
         }
@@ -407,7 +407,7 @@ impl HomePage {
                         // the cached feed stays if the user is already scrolling through it,
                         // or has been looking at it for a while: a slow fetch must not swap the
                         // videos under the pointer (the new feed is saved for the next start)
-                        let scrolled = this.scroll.scroll_px_offset_for_scrollbar().y < px(-40.);
+                        let scrolled = this.scroll.scroll_px_offset_for_scrollbar().y < spx(-40.);
                         let settled = shown_at.elapsed() > std::time::Duration::from_secs(8);
                         if !(from_cache && (scrolled || settled)) {
                             this.items = Load::Ready(Arc::new(items));

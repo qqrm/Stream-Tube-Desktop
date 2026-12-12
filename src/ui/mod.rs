@@ -349,7 +349,7 @@ pub fn empty_state(icon_name: &str, title: &str, subtitle: &str, cx: &App) -> Di
         .w_full()
         .child(icon(icon_name).size_16().text_color(p.text3))
         .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(crate::i18n::t(title).to_string()))
-        .child(div().text_sm().text_color(p.text2).max_w(px(480.)).text_center().child(subtitle.to_string()))
+        .child(div().text_sm().text_color(p.text2).max_w(spx(480.)).text_center().child(subtitle.to_string()))
 }
 
 pub fn error_state(err: &str, cx: &App) -> Div {
@@ -420,6 +420,49 @@ pub(crate) fn thumbnail_corner_scale() -> f32 {
     crate::store::settings_snapshot().thumb_radius / 12.0
 }
 
+/// The interface scale the user picked (1.0 = 100%), clamped to its range.
+pub(crate) fn ui_scale() -> f32 {
+    #[cfg(test)]
+    if let Some(scale) = UI_SCALE_OVERRIDE.with(|s| s.get()) {
+        return scale;
+    }
+    // the same clamped scale the rem-based helpers get, so both kinds of length agree
+    f32::from(ui_rem_size()) / 16.0
+}
+
+/// A per-thread scale override for tests, so one test can exercise several sizes
+/// without touching the process-wide settings another test may read.
+#[cfg(test)]
+thread_local! {
+    static UI_SCALE_OVERRIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct UiScaleGuard(Option<f32>);
+
+#[cfg(test)]
+impl Drop for UiScaleGuard {
+    fn drop(&mut self) {
+        UI_SCALE_OVERRIDE.with(|s| s.set(self.0));
+    }
+}
+
+/// Overrides the interface scale on this thread until the returned guard drops.
+#[cfg(test)]
+pub(crate) fn set_ui_scale_for_test(scale: f32) -> UiScaleGuard {
+    let prev = UI_SCALE_OVERRIDE.with(|s| s.replace(Some(scale)));
+    UiScaleGuard(prev)
+}
+
+/// A design length in the UI's pixels, scaled by the interface size setting.
+///
+/// The Tailwind-style helpers (`size_8()`, `p_2()`, `text_sm()`, ...) are rem based and
+/// follow [`ui_scale`] through the window's rem size; explicit `px(...)` lengths don't,
+/// so anything laid out in fixed pixels goes through this instead.
+pub(crate) fn spx(v: f32) -> Pixels {
+    px(v * ui_scale())
+}
+
 pub fn avatar(url: Option<&str>, size: Pixels, name: &str, cx: &App) -> AnyElement {
     let p = pal(cx);
     if crate::store::settings_snapshot().hide_channel_avatars {
@@ -473,7 +516,7 @@ pub fn wordmark(cx: &App) -> Div {
     div()
         .flex()
         .items_baseline()
-        .gap(px(5.))
+        .gap(spx(5.))
         .text_lg()
         .font_weight(FontWeight::BOLD)
         .child(div().text_color(p.text).child("Stream"))

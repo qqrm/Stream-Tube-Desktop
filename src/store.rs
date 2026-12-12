@@ -424,6 +424,7 @@ pub fn settings_snapshot() -> Arc<Settings> {
     settings_lock().read().clone()
 }
 
+
 static HISTORY_RECORDING_REVISION: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn bump_history_recording_revision() {

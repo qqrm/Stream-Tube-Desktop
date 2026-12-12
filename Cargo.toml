@@ -60,6 +60,12 @@ opt-level = 1
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
+[dev-dependencies]
+# The headless UI tests draw real elements and read their laid-out bounds, which
+# GPUI records only when its test-support feature is on; gpui-kit doesn't
+# re-export the feature, so name the same GPUI crate directly for tests.
+gpui = { package = "gpui-pre", version = "0.3.12", features = ["test-support"] }
+
 # GPUI's Windows text backend with one fix: right-to-left text (Arabic, Hebrew)
 # needs visual glyph ordering. See vendor/gpui-pre-windows/PATCHES.md.
 [patch.crates-io]

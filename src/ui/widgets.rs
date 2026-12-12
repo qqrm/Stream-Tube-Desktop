@@ -206,26 +206,26 @@ fn autoscroll(
             }
             if let Some(origin) = origin {
                 window.paint_quad(quad(
-                    Bounds::new(origin - point(px(14.), px(14.)), size(px(28.), px(28.))),
-                    px(14.),
+                    Bounds::new(origin - point(spx(14.), spx(14.)), size(spx(28.), spx(28.))),
+                    spx(14.),
                     surface,
-                    px(1.),
+                    spx(1.),
                     text.opacity(0.7),
                     BorderStyle::default(),
                 ));
                 window.paint_quad(quad(
-                    Bounds::new(origin - point(px(1.5), px(1.5)), size(px(3.), px(3.))),
-                    px(1.5),
+                    Bounds::new(origin - point(spx(1.5), spx(1.5)), size(spx(3.), spx(3.))),
+                    spx(1.5),
                     text,
-                    px(0.),
+                    spx(0.),
                     transparent_black(),
                     BorderStyle::default(),
                 ));
                 let mut arrows = PathBuilder::fill();
                 for direction in [-1., 1.] {
-                    arrows.move_to(origin + point(px(0.), px(direction * 9.)));
-                    arrows.line_to(origin + point(px(-4.), px(direction * 4.)));
-                    arrows.line_to(origin + point(px(4.), px(direction * 4.)));
+                    arrows.move_to(origin + point(spx(0.), spx(direction * 9.)));
+                    arrows.line_to(origin + point(spx(-4.), spx(direction * 4.)));
+                    arrows.line_to(origin + point(spx(4.), spx(direction * 4.)));
                     arrows.close();
                 }
                 if let Ok(path) = arrows.build() {
@@ -455,7 +455,7 @@ pub fn near_bottom(handle: &impl ScrollbarHandle, margin: f32) -> bool {
 
 pub fn content_width(cx: &App) -> Pixels {
     let w = cx.global::<crate::ui::app::UiState>().content_width;
-    if w <= px(100.) { px(1000.) } else { w }
+    if w <= spx(100.) { spx(1000.) } else { w }
 }
 
 pub fn section_title(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -794,11 +794,11 @@ pub fn comment_body(id: impl Into<SharedString>, c: &crate::api::types::Comment,
         })
         .when_some(c.image.clone(), |d, (url, ratio)| {
             // at most 200px tall and 240px wide, aspect kept
-            let h = (240.0 / ratio).min(200.0);
+            let h = (spx(240.) / ratio).min(spx(200.));
             let w = h * ratio;
             // the id gives the image the per-element state gpui keeps the
             // animation frame in; without one a GIF only ever shows its first frame
-            d.child(img(SharedUri::from(url)).id(SharedString::from(format!("{id}-img"))).w(px(w)).h(px(h)).rounded_lg().object_fit(ObjectFit::Contain))
+            d.child(img(SharedUri::from(url)).id(SharedString::from(format!("{id}-img"))).w(w).h(h).rounded_lg().object_fit(ObjectFit::Contain))
         })
         .into_any_element()
 }
@@ -856,7 +856,7 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
             .absolute()
             .top_0()
             .bottom_0()
-            .w(px(96.))
+            .w(spx(96.))
             .flex()
             .items_center()
             // the faded chips under the arrow aren't clickable (the wheel still scrolls them)
@@ -871,7 +871,7 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
                 )
                 .on_click(move |_, _, cx| {
                     // most of a row's width per click, like youtube.com
-                    let step = (scroll.bounds().size.width - px(160.)).max(px(160.));
+                    let step = (scroll.bounds().size.width - spx(160.)).max(spx(160.));
                     let at = scroll.offset();
                     let max = scroll.max_offset().x;
                     let x = if left { (at.x + step).min(px(0.)) } else { (at.x - step).max(-max) };

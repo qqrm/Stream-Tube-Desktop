@@ -7,7 +7,7 @@ use crate::api::services;
 use crate::store;
 use crate::ui::app::{Route, UiState, navigate, open_menu};
 use crate::ui::cards::download_menu_items;
-use crate::ui::{icon, icon_button, pal};
+use crate::ui::{icon, icon_button, pal, spx};
 use gpui_kit::*;
 use gpui_kit::prelude::*;
 use std::cell::Cell;
@@ -425,10 +425,10 @@ impl PlayerView {
     /// seek, since its strip has no handler of its own. An unpainted bar (no
     /// size yet) is no target.
     fn over_seek_bar(sb: Bounds<Pixels>, position: Point<Pixels>) -> bool {
-        sb.size.width > px(0.)
-            && sb.size.height > px(0.)
-            && position.y >= sb.origin.y - px(12.)
-            && position.y <= sb.origin.y + sb.size.height + px(8.)
+        sb.size.width > spx(0.)
+            && sb.size.height > spx(0.)
+            && position.y >= sb.origin.y - spx(12.)
+            && position.y <= sb.origin.y + sb.size.height + spx(8.)
             && position.x >= sb.origin.x
             && position.x <= sb.origin.x + sb.size.width
     }
@@ -462,6 +462,8 @@ mod seek_zone_tests {
 
     #[::core::prelude::v1::test]
     fn a_press_seeks_on_the_bar_and_in_a_margin_above_it() {
+        // the margins below are design pixels: pin the scale instead of reading the profile
+        let _scale = crate::ui::set_ui_scale_for_test(1.0);
         // the mini player's strip: 3px tall at the bottom of its view
         let bar = Bounds { origin: point(px(10.), px(97.)), size: size(px(200.), px(3.)) };
         // on the strip itself
@@ -561,11 +563,11 @@ impl Render for PlayerView {
         // title sits below), none when it fills the window.
         let round_all = !mini && !self.pip && !ui.fullscreen && !ui.windowed && !settings.theater_mode;
         // The mini player's video sits inside the card's one-pixel border.
-        let radius = if mini { (mini_player_radius().to_pixels(window.rem_size()) - px(1.)).max(px(0.)) } else { px(12.) };
+        let radius = if mini { (mini_player_radius().to_pixels(window.rem_size()) - spx(1.)).max(spx(0.)) } else { spx(12.) };
         let corners = if round_all {
             Corners::all(radius)
         } else if mini {
-            Corners { top_left: radius, top_right: radius, bottom_left: px(0.), bottom_right: px(0.) }
+            Corners { top_left: radius, top_right: radius, bottom_left: spx(0.), bottom_right: spx(0.) }
         } else {
             Corners::default()
         };
@@ -881,7 +883,7 @@ impl Render for PlayerView {
                     .when(mini, |d| d.rounded_t(radius))
                     .bg(hsla(0., 0., 0., 0.85))
                     .child(icon("circle-alert").size_10().text_color(white()))
-                    .child(div().text_color(white()).text_center().max_w(px(560.)).text_sm().child(playback_error_message(&e)))
+                    .child(div().text_color(white()).text_center().max_w(spx(560.)).text_sm().child(playback_error_message(&e)))
                     .when(!mini, |d| {
                         d.child(
                             div().flex().flex_wrap().justify_center().gap_2().child(
@@ -972,7 +974,7 @@ impl Render for PlayerView {
                     .id("sb-skip")
                     .absolute()
                     .right_4()
-                    .bottom(px(84.))
+                    .bottom(spx(84.))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1001,7 +1003,7 @@ impl Render for PlayerView {
                     .id("sb-hl")
                     .absolute()
                     .right_4()
-                    .bottom(px(84.))
+                    .bottom(spx(84.))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1544,11 +1546,11 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
                     d.flex()
                         .items_center()
                         .justify_center()
-                        .size(px(circle * grow))
+                        .size(spx(circle * grow))
                         .rounded_full()
                         .bg(hsla(0., 0., 0., 0.5))
                         .opacity(1.0 - t)
-                        .child(icon(name).size(px(glyph * grow)).text_color(white()))
+                        .child(icon(name).size(spx(glyph * grow)).text_color(white()))
                 }))
                 .into_any_element(),
         );
@@ -1570,12 +1572,12 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
                 .justify_center()
                 .child(
                     div()
-                        .px(px(20. * k))
-                        .py(px(10. * k))
-                        .rounded(px(4.))
+                        .px(spx(20. * k))
+                        .py(spx(10. * k))
+                        .rounded(spx(4.))
                         .bg(hsla(0., 0., 0., 0.5))
                         .text_color(white())
-                        .text_size(px(22. * k))
+                        .text_size(spx(22. * k))
                         .font_weight(FontWeight::MEDIUM)
                         .child(text)
                         // stays, then fades over the last third
@@ -1590,10 +1592,10 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
         let seconds = by.abs().round();
         let label = if seconds == 1.0 { translate("1 second").to_string() } else { tf!("{0} seconds", seconds) };
         // three arrows that light up one after another, in the seek's direction
-        let arrows = div().flex().items_center().gap(px(1.)).children((0..3u64).map(|i| {
+        let arrows = div().flex().items_center().gap(spx(1.)).children((0..3u64).map(|i| {
             let step = if forward { i } else { 2 - i } as f32;
             icon("play-fill")
-                .size(px(18. * k))
+                .size(spx(18. * k))
                 .text_color(white())
                 .when(!forward, |arrow| arrow.with_transformation(Transformation::rotate(radians(std::f32::consts::PI))))
                 .with_animation(
@@ -1614,9 +1616,9 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(6. * k))
+                .gap(spx(6. * k))
                 .child(arrows)
-                .child(div().text_color(white()).text_size(px(14. * k)).font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(div().text_color(white()).text_size(spx(14. * k)).font_weight(FontWeight::SEMIBOLD).child(label))
                 .with_animation(("seek", serial), Animation::new(Duration::from_millis(900)), |d, t| d.opacity(((1.0 - t) * 4.0).min(1.0)))
                 .into_any_element(),
         );
@@ -1626,7 +1628,7 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
     if let Some(rate) = boost {
         let arrows = div().flex().items_center().children((0..2u64).map(|i| {
             icon("play-fill")
-                .size(px(13. * k))
+                .size(spx(13. * k))
                 .text_color(white())
                 .with_animation(("boost-arrow", i), Animation::new(Duration::from_millis(900)).repeat(), move |arrow, t| {
                     arrow.opacity(if (t * 2.0 - i as f32).rem_euclid(2.0) < 1.0 { 1.0 } else { 0.4 })
@@ -1637,20 +1639,20 @@ pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, b
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(12. * k))
+                .top(spx(12. * k))
                 .flex()
                 .justify_center()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6. * k))
-                        .px(px(16. * k))
-                        .py(px(7. * k))
+                        .gap(spx(6. * k))
+                        .px(spx(16. * k))
+                        .py(spx(7. * k))
                         .rounded_full()
                         .bg(hsla(0., 0., 0., 0.6))
                         .text_color(white())
-                        .text_size(px(16. * k))
+                        .text_size(spx(16. * k))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(speed_text(rate))
                         .child(arrows),
@@ -1771,7 +1773,7 @@ impl PlayerView {
                     .bottom_0()
                     .left_0()
                     .w_full()
-                    .h(px(if active { 5. } else { 3. }))
+                    .h(spx(if active { 5. } else { 3. }))
                     .bg(hsla(0., 0., 1., 0.2))
                     .child(canvas(move |b, _, _| seek_b.set(b), |_, _, _, _| {}).absolute().size_full())
                     .child(div().h_full().w(relative(frac)).bg(pal(cx).accent))
@@ -1807,13 +1809,13 @@ impl PlayerView {
         let _ = window;
         // Narrow frames (the Shorts player) only get the essential buttons.
         let bar_w = f32::from(self.seek_bounds.get().size.width);
-        let narrow = bar_w > 0.0 && bar_w < 560.0;
+        let narrow = bar_w > 0.0 && bar_w < f32::from(spx(560.));
         // there the volume slider slides out from the volume button on hover (or while
         // dragged); in a very narrow frame it takes the time readout's place meanwhile
         let vol_open = !narrow || self.vol_hover || self.drag_vol;
-        let hide_time = narrow && vol_open && bar_w < 400.0;
-        let compact = bar_w > 0.0 && bar_w < 760.0;
-        let label_jump = bar_w >= 900.0;
+        let hide_time = narrow && vol_open && bar_w < f32::from(spx(400.));
+        let compact = bar_w > 0.0 && bar_w < f32::from(spx(760.));
+        let label_jump = bar_w >= f32::from(spx(900.));
 
         // seek bar: one segment per chapter (2px gaps), hovered chapter grows
         let active = hover.is_some() || self.drag_seek.is_some();
@@ -1826,7 +1828,7 @@ impl PlayerView {
             .id("seekbar")
             .relative()
             .w_full()
-            .h(px(base_h))
+            .h(spx(base_h))
             .cursor_pointer()
             .child(canvas(move |b, _, _| seek_b.set(b), |_, _, _, _| {}).absolute().size_full());
         for (i, (a, b)) in spans.iter().copied().enumerate() {
@@ -1860,9 +1862,9 @@ impl PlayerView {
                     .absolute()
                     .left(relative(a))
                     .w(relative(w))
-                    .bottom(px(-(h_px - base_h) / 2.))
-                    .h(px(h_px))
-                    .when(multi && i + 1 < spans.len(), |d| d.pr(px(2.)))
+                    .bottom(spx(-(h_px - base_h) / 2.))
+                    .h(spx(h_px))
+                    .when(multi && i + 1 < spans.len(), |d| d.pr(spx(2.)))
                     .child(seg),
             );
         }
@@ -1888,8 +1890,8 @@ impl PlayerView {
                         .top_0()
                         .bottom_0()
                         .left(relative(x))
-                        .ml(px(-1.))
-                        .w(px(2.))
+                        .ml(spx(-1.))
+                        .w(spx(2.))
                         .bg(hsla(0., 0., 1., 0.9)),
                 );
             }
@@ -1902,10 +1904,10 @@ impl PlayerView {
         bar = bar.child(
             div()
                 .absolute()
-                .top(px(base_h / 2. - 6.5))
+                .top(spx(base_h / 2. - 6.5))
                 .left(relative(frac))
-                .ml(px(-6.5))
-                .size(px(13.))
+                .ml(spx(-6.5))
+                .size(spx(13.))
                 .rounded_full()
                 .bg(accent)
                 .when(!active, |d| d.invisible()),
@@ -1917,8 +1919,8 @@ impl PlayerView {
             let sb_labels = hovered_sb_categories(&sb_spans, h);
             let (fw, fh) = storyboard.as_ref().map(|sb| {
                 let k = 192.0 / sb.width.max(1) as f32;
-                (px(sb.width as f32 * k), px(sb.height as f32 * k))
-            }).unwrap_or((px(192.), px(108.)));
+                (spx(sb.width as f32 * k), spx(sb.height as f32 * k))
+            }).unwrap_or((spx(192.), spx(108.)));
             let sb_el = storyboard.as_ref().filter(|_| store::settings_snapshot().show_storyboard).and_then(|sb| {
                 let (url, col, row) = sb.frame_at(t, duration)?;
                 Some(
@@ -1942,15 +1944,15 @@ impl PlayerView {
                         ),
                 )
             });
-            let box_w = if sb_labels.is_empty() { fw } else { fw.max(px(240.)) };
+            let box_w = if sb_labels.is_empty() { fw } else { fw.max(spx(240.)) };
             let b = self.seek_bounds.get();
             let half = box_w / 2.;
             let x = (b.size.width * (t / duration.max(0.001)) as f32).max(half).min((b.size.width - half).max(half));
             let pill_bg = hsla(0., 0., 0., 0.78);
             div()
                 .absolute()
-                .bottom(px(if show_heatmap { 102. } else { 70. }))
-                .left(x + px(12.) - half)
+                .bottom(spx(if show_heatmap { 102. } else { 70. }))
+                .left(x + spx(12.) - half)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -2019,11 +2021,11 @@ impl PlayerView {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(if compact { px(32.) } else { px(40.) })
+                .size(if compact { spx(32.) } else { spx(40.) })
                 .rounded_full()
                 .cursor_pointer()
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.15)))
-                .child(icon(name).size(if compact { px(20.) } else { px(24.) }).text_color(white()))
+                .child(icon(name).size(if compact { spx(20.) } else { spx(24.) }).text_color(white()))
         };
         let vol_icon = if muted || volume <= 0.0 { "volume-x" } else if volume < 50.0 { "volume-1" } else { "volume-2" };
         let vol_frac = if muted { 0.0 } else { (volume / 100.0).min(1.0) as f32 };
@@ -2112,7 +2114,7 @@ impl PlayerView {
                         div()
                             .id("vol-slider")
                             .relative()
-                            .w(if compact { px(40.) } else { px(64.) })
+                            .w(if compact { spx(40.) } else { spx(64.) })
                             .py_2()
                             .mx_2()
                             .cursor_pointer()
@@ -2121,11 +2123,11 @@ impl PlayerView {
                                 div()
                                     .relative()
                                     .w_full()
-                                    .h(px(4.))
+                                    .h(spx(4.))
                                     .rounded_full()
                                     .bg(hsla(0., 0., 1., 0.3))
                                     .child(div().h_full().rounded_full().w(relative(vol_frac)).bg(white()))
-                                    .child(div().absolute().top(px(-4.)).left(relative(vol_frac)).ml(px(-6.)).size(px(12.)).rounded_full().bg(white())),
+                                    .child(div().absolute().top(spx(-4.)).left(relative(vol_frac)).ml(spx(-6.)).size(spx(12.)).rounded_full().bg(white())),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -2167,7 +2169,7 @@ impl PlayerView {
                         .text_sm()
                         .text_color(white())
                         .child(div().flex_none().child("•"))
-                        .child(div().min_w_0().max_w(px(260.)).truncate().child(c))
+                        .child(div().min_w_0().max_w(spx(260.)).truncate().child(c))
                         .child(icon("chevron-right").size_4().text_color(white()))
                         // opens the chapter list beside the player
                         .on_click(|_, _, cx| {
@@ -2220,29 +2222,29 @@ impl PlayerView {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .h(if compact { px(32.) } else { px(40.) })
+                        .h(if compact { spx(32.) } else { spx(40.) })
                         .px_2()
                         .cursor_pointer()
                         .tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(if on { "Autoplay is on" } else { "Autoplay is off" })).build(window, cx))
                         .child(
                             div()
                                 .relative()
-                                .w(px(36.))
-                                .h(px(14.))
+                                .w(spx(36.))
+                                .h(spx(14.))
                                 .rounded_full()
                                 .bg(hsla(0., 0., 1., if on { 0.55 } else { 0.3 }))
                                 .child(
                                     div()
                                         .absolute()
-                                        .top(px(-3.))
-                                        .left(if on { px(16.) } else { px(0.) })
-                                        .size(px(20.))
+                                        .top(spx(-3.))
+                                        .left(if on { spx(16.) } else { spx(0.) })
+                                        .size(spx(20.))
                                         .rounded_full()
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .bg(if on { white() } else { hsla(0., 0., 0.85, 1.) })
-                                        .child(icon(if on { "play" } else { "pause" }).size(px(11.)).text_color(black())),
+                                        .child(icon(if on { "play" } else { "pause" }).size(spx(11.)).text_color(black())),
                                 ),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -2255,9 +2257,9 @@ impl PlayerView {
             .when(!has_captions, |d| {
                 // like youtube.com, the button stays, dimmed, when a video has no captions
                 d.child(
-                    div().id("c-cc-none").flex().flex_none().items_center().justify_center().size(if compact { px(32.) } else { px(40.) })
+                    div().id("c-cc-none").flex().flex_none().items_center().justify_center().size(if compact { spx(32.) } else { spx(40.) })
                         .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Subtitles/closed captions unavailable")).build(window, cx))
-                        .child(icon("captions-off").size(if compact { px(20.) } else { px(24.) }).text_color(hsla(0., 0., 1., 0.4))),
+                        .child(icon("captions-off").size(if compact { spx(20.) } else { spx(24.) }).text_color(hsla(0., 0., 1., 0.4))),
                 )
             })
             .when(has_captions, |d| {
@@ -2321,7 +2323,7 @@ impl PlayerView {
             .flex()
             .flex_col()
             .px_3()
-            .pt(px(36.))
+            .pt(spx(36.))
             // only where the video itself has rounded corners (#377)
             .when(!self.pip && !ui.fullscreen && !ui.windowed && !st.theater_mode, |d| d.rounded_b_xl())
             .bg(linear_gradient(
@@ -2345,8 +2347,8 @@ impl PlayerView {
             .child(
                 div()
                     .id("seek-wrap")
-                    .pt(px(12.))
-                    .pb(px(8.))
+                    .pt(spx(12.))
+                    .pb(spx(8.))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2423,7 +2425,7 @@ impl PlayerView {
             .absolute()
             .top_3()
             .left_3()
-            .max_w(px(470.))
+            .max_w(spx(470.))
             .p_3()
             .pr_8()
             .rounded_lg()
@@ -2458,7 +2460,7 @@ impl PlayerView {
                 div()
                     .flex()
                     .gap_3()
-                    .child(div().w(px(130.)).flex_none().text_right().font_weight(FontWeight::SEMIBOLD).child(translate(k)))
+                    .child(div().w(spx(130.)).flex_none().text_right().font_weight(FontWeight::SEMIBOLD).child(translate(k)))
                     .child(crate::ui::widgets::selectable_text(SharedString::from(format!("stats-v-{i}")), v).flex_1().text_color(hsla(0., 0., 1., 0.85)))
             }))
             .with_animation("stats-in", Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
@@ -2508,9 +2510,9 @@ impl PlayerView {
             .id("player-menu")
             .absolute()
             .right_3()
-            .bottom(px(64.))
-            .w(px(300.))
-            .max_h(px(380.))
+            .bottom(spx(64.))
+            .w(spx(300.))
+            .max_h(spx(380.))
             .overflow_y_scroll()
             .py_2()
             .rounded_xl()
@@ -2813,7 +2815,7 @@ impl PlayerView {
             .id("player-menu-wrap")
             .absolute()
             .right_3()
-            .bottom(px(64.))
+            .bottom(spx(64.))
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(panel.relative().right_0().bottom_0())
     }
@@ -2946,8 +2948,8 @@ fn render_heatmap(heatmap: &[(f64, f64, f32)], duration: f64, base_h: f32) -> An
         .absolute()
         .left_0()
         .right_0()
-        .bottom(px(base_h + 1.))
-        .h(px(36.))
+        .bottom(spx(base_h + 1.))
+        .h(spx(36.))
         .child(
             canvas(
                 |_, _, _| {},

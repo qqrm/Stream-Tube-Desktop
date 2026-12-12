@@ -175,7 +175,7 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
                     .bottom_0()
                     .left(radius * 0.5)
                     .right(radius * 0.5)
-                    .h(px(4.))
+                    .h(spx(4.))
                     .rounded_full()
                     .overflow_hidden()
                     .bg(hsla(0., 0., 0.6, 0.6))
@@ -332,12 +332,12 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
+        .top(spx(8.))
+        .right(spx(8.))
         .flex()
         .items_center()
         .justify_center()
-        .size(px(24.))
+        .size(spx(24.))
         .rounded_full()
         .cursor_pointer()
         .bg(hsla(0., 0., 0., 0.55))
@@ -410,10 +410,10 @@ fn hover_backdrop(cx: &App) -> impl IntoElement {
     div()
         .id("card-hover")
         .absolute()
-        .top(px(-8.))
-        .bottom(px(-8.))
-        .left(px(-8.))
-        .right(px(-8.))
+        .top(spx(-8.))
+        .bottom(spx(-8.))
+        .left(spx(-8.))
+        .right(spx(-8.))
         .rounded_xl()
         .bg(p.surface)
         .invisible()
@@ -472,7 +472,7 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
     div()
         .id("video-title")
         .text_ellipsis().line_clamp(2)
-        .tooltip(move |window, cx| Tooltip::new(full_title.clone()).max_w(px(420.)).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(full_title.clone()).max_w(spx(420.)).build(window, cx))
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
 
@@ -503,7 +503,7 @@ fn prefetch_hover(id: &str) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
 
 pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App) -> AnyElement {
     if v.is_short {
-        return shorts_card(v, width.min(px(240.)), cx);
+        return shorts_card(v, width.min(spx(240.)), cx);
     }
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
@@ -531,7 +531,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
-        .child(thumbnail(v, thumb, width, h, px(12.), cx))
+        .child(thumbnail(v, thumb, width, h, spx(12.), cx))
         .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
             div()
@@ -549,7 +549,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                     navigate(r, window, cx);
                                 }
                             })
-                            .child(avatar(v.channel_avatar.as_deref(), px(36.), &v.channel_name, cx)),
+                            .child(avatar(v.channel_avatar.as_deref(), spx(36.), &v.channel_name, cx)),
                     )
                 })
                 .child(
@@ -621,7 +621,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
-        .child(thumbnail(v, thumb, width, h, px(12.), cx))
+        .child(thumbnail(v, thumb, width, h, spx(12.), cx))
         .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
             div()
@@ -667,7 +667,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
-        .child(thumbnail(v, thumb, thumb_w, thumb_w * (9. / 16.), px(12.), cx))
+        .child(thumbnail(v, thumb, thumb_w, thumb_w * (9. / 16.), spx(12.), cx))
         .child(
             div()
                 .flex()
@@ -705,7 +705,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                                     navigate(r, window, cx);
                                 }
                             })
-                            .child(avatar(v.channel_avatar.as_deref(), px(24.), &v.channel_name, cx))
+                            .child(avatar(v.channel_avatar.as_deref(), spx(24.), &v.channel_name, cx))
                             .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone())),
                     )
                 })
@@ -724,7 +724,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
 
 /// Compact playlist or queue row with its own menu actions.
 pub fn compact_row_with(v: &VideoItem, active: bool, on_click: Option<Arc<dyn Fn(&mut Window, &mut App)>>, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
-    compact_row(v, size(px(168.), px(94.)), active, on_click, extra, cx)
+    compact_row(v, size(spx(168.), spx(94.)), active, on_click, extra, cx)
 }
 
 /// A compact row with its thumbnail at `thumb_size`; `extra` items go into the video's menu.
@@ -761,7 +761,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 None => navigate(route.clone(), window, cx),
             }
         })
-        .child(thumbnail(v, thumb, thumb_size.width, thumb_size.height, px(8.), cx))
+        .child(thumbnail(v, thumb, thumb_size.width, thumb_size.height, spx(8.), cx))
         .child(
             div()
                 .flex()
@@ -863,7 +863,7 @@ pub fn channel_row(c: &ChannelItem, thumb_w: Pixels, cx: &mut App) -> AnyElement
             }
             navigate(Route::Channel(id.clone()), window, cx)
         })
-        .child(div().w(thumb_w).flex_none().flex().justify_center().child(avatar(c.avatar.as_deref(), px(136.).min(thumb_w), &c.name, cx)))
+        .child(div().w(thumb_w).flex_none().flex().justify_center().child(avatar(c.avatar.as_deref(), spx(136.).min(thumb_w), &c.name, cx)))
         .child(
             div()
                 .flex()
@@ -1025,7 +1025,7 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
             }
             navigate(Route::Channel(id.clone()), window, cx)
         })
-        .child(avatar(c.avatar.as_deref(), px(104.), &c.name, cx))
+        .child(avatar(c.avatar.as_deref(), spx(104.), &c.name, cx))
         .child(div().text_base().text_color(p.text).text_center().text_ellipsis().line_clamp(1).child(gpui_kit::base::SelectableText::new(SharedString::from(format!("ccn-{}", c.id)), c.name.clone())))
         .when_some(c.subscribers_text.clone().filter(|_| !store::settings_snapshot().hide_subscriber_counts), |d, s| d.child(div().text_xs().text_color(p.text2).child(s)))
         .child(subscribe_button(SharedString::from(format!("ccs-{}", c.id)), c, subscribed, cx))
@@ -1090,8 +1090,8 @@ pub fn playlist_thumb(thumb: Option<String>, count: Option<String>, w: Pixels, h
             div()
                 .absolute()
                 .top_0()
-                .left(px(12.))
-                .right(px(12.))
+                .left(spx(12.))
+                .right(spx(12.))
                 .h_4()
                 .rounded_t(rems(0.5 * scale))
                 .bg(p.hover),
@@ -1168,7 +1168,7 @@ pub fn grid(items: Vec<AnyElement>, _avail: Pixels) -> Div {
 }
 
 pub fn grid_row_gap() -> Pixels {
-    px(match store::settings_snapshot().density.as_str() {
+    spx(match store::settings_snapshot().density.as_str() {
         "compact" => 20.,
         "comfortable" => 48.,
         _ => 36.,
@@ -1177,6 +1177,7 @@ pub fn grid_row_gap() -> Pixels {
 
 pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels) {
     let cfg = store::settings_snapshot().grid_columns as usize;
+    let min_card: f32 = spx(min_card).into();
     let gap: f32 = gap.into();
     let w: f32 = avail.into();
     let cols = if cfg > 0 { cfg } else { (((w + gap) / (min_card + gap)).floor() as usize).clamp(1, 6) };

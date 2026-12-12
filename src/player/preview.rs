@@ -6,6 +6,7 @@
 use super::mpv::{Mpv, MpvEvent};
 use crate::api::streams;
 use crate::store;
+use crate::ui::spx;
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use std::cell::Cell;
@@ -344,7 +345,7 @@ fn clock(secs: f64) -> String {
 
 impl Render for PreviewView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let radius = px(12. * store::settings_snapshot().thumb_radius / 12.);
+        let radius = spx(12.) * crate::ui::thumbnail_corner_scale();
         let accent = cx.try_global::<crate::ui::Pal>().map(|p| p.accent).unwrap_or(red());
         let (frame, pos, dur) = {
             let p = self.preview.read(cx);
@@ -361,8 +362,8 @@ impl Render for PreviewView {
                     d.child(
                         div()
                             .absolute()
-                            .right(px(8.))
-                            .bottom(px(14.))
+                            .right(spx(8.))
+                            .bottom(spx(14.))
                             .px_1()
                             .rounded_sm()
                             .bg(hsla(0., 0., 0., 0.75))
@@ -381,7 +382,7 @@ impl Render for PreviewView {
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h(px(14.))
+                            .h(spx(14.))
                             .flex()
                             .items_end()
                             .cursor_pointer()
@@ -408,8 +409,8 @@ impl Render for PreviewView {
                             .child(
                                 div()
                                     .w_full()
-                                    .h(px(if scrubbing { 6. } else { 4. }))
-                                    .group_hover("preview-seek-g", |s| s.h(px(6.)))
+                                    .h(spx(if scrubbing { 6. } else { 4. }))
+                                    .group_hover("preview-seek-g", |s| s.h(spx(6.)))
                                     .bg(hsla(0., 0., 1., 0.35))
                                     .child(div().h_full().w(relative(frac)).bg(accent)),
                             )

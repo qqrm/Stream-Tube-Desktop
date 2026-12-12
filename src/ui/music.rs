@@ -8,7 +8,7 @@ use crate::player::controller::{Player, PlayerHandle, player};
 use crate::player::view::{chapter_spans, hovered_sb_categories, sb_segment_bg, visible_sb_spans};
 use crate::store;
 use crate::ui::app::{Route, navigate};
-use crate::ui::{icon, pal, toast_with_actions};
+use crate::ui::{icon, pal, spx, toast_with_actions};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -349,7 +349,7 @@ fn button(id: &'static str, name: &'static str, size: Pixels, color: Hsla, cx: &
         .flex_none()
         .items_center()
         .justify_center()
-        .size(size + px(16.))
+        .size(size + spx(16.))
         .rounded_full()
         .cursor_pointer()
         .hover(move |s| s.bg(p.hover))
@@ -382,7 +382,7 @@ impl Render for MusicBar {
         } else {
             (hsla(0., 0., 0., 0.14), hsla(0., 0., 0., 0.24), hsla(0., 0., 0., 0.34))
         };
-        let mut bar = div().relative().w_full().h(px(base_h));
+        let mut bar = div().relative().w_full().h(spx(base_h));
         for (i, (a, b)) in spans.iter().copied().enumerate() {
             let w = b - a;
             let local = |f: f32| ((f - a) / w).clamp(0.0, 1.0);
@@ -413,9 +413,9 @@ impl Render for MusicBar {
                     .absolute()
                     .left(relative(a))
                     .w(relative(w))
-                    .bottom(px(-(h_px - base_h) / 2.))
-                    .h(px(h_px))
-                    .when(multi && i + 1 < spans.len(), |d| d.pr(px(2.)))
+                    .bottom(spx(-(h_px - base_h) / 2.))
+                    .h(spx(h_px))
+                    .when(multi && i + 1 < spans.len(), |d| d.pr(spx(2.)))
                     .child(seg),
             );
         }
@@ -423,10 +423,10 @@ impl Render for MusicBar {
         bar = bar.child(
             div()
                 .absolute()
-                .top(px(base_h / 2. - dot / 2.))
+                .top(spx(base_h / 2. - dot / 2.))
                 .left(relative(frac))
-                .ml(px(-dot / 2.))
-                .size(px(dot))
+                .ml(spx(-dot / 2.))
+                .size(spx(dot))
                 .rounded_full()
                 .bg(p.accent),
         );
@@ -435,10 +435,10 @@ impl Render for MusicBar {
         let progress = div()
             .id("music-progress")
             .absolute()
-            .top(px(-7.))
+            .top(spx(-7.))
             .left_0()
             .right_0()
-            .h(px(14.))
+            .h(spx(14.))
             .cursor_pointer()
             .on_hover(cx.listener(|this, h: &bool, _, cx| {
                 this.track_hovering = *h;
@@ -459,7 +459,7 @@ impl Render for MusicBar {
                 }
             }))
             .child(canvas(move |b, _, _| track.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
-            .child(div().absolute().left_0().right_0().top(px(7. - base_h / 2.)).child(bar))
+            .child(div().absolute().left_0().right_0().top(spx(7. - base_h / 2.)).child(bar))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -478,14 +478,14 @@ impl Render for MusicBar {
             let b = self.track.get()?;
             let chap = chapters.iter().rev().find(|c| c.start <= t).map(|c| c.title.clone()).filter(|_| multi);
             let sb_labels = hovered_sb_categories(&sb_spans, h);
-            let box_w = if chap.is_some() || !sb_labels.is_empty() { px(240.) } else { px(64.) };
+            let box_w = if chap.is_some() || !sb_labels.is_empty() { spx(240.) } else { spx(64.) };
             let half = box_w / 2.;
-            let pad = px(8.);
+            let pad = spx(8.);
             let x = (b.size.width * (t / duration.max(0.001)) as f32).max(half + pad).min((b.size.width - half - pad).max(half + pad));
             Some(
                 div()
                     .absolute()
-                    .bottom(px(BAR_HEIGHT + 12.))
+                    .bottom(spx(BAR_HEIGHT + 12.))
                     .left(x - half)
                     .w(box_w)
                     .flex()
@@ -534,12 +534,12 @@ impl Render for MusicBar {
             .items_center()
             .gap_1()
             .flex_none()
-            .child(button("music-prev", "skip-back", px(20.), p.text, cx).on_click(|_, window, cx| crate::ui::app::play_previous(window, cx)))
-            .child(button("music-play", if shown.paused { "play" } else { "pause" }, px(28.), p.text, cx).on_click(|_, _, cx| {
+            .child(button("music-prev", "skip-back", spx(20.), p.text, cx).on_click(|_, window, cx| crate::ui::app::play_previous(window, cx)))
+            .child(button("music-play", if shown.paused { "play" } else { "pause" }, spx(28.), p.text, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| p.toggle_pause_with_feedback(cx))
             }))
             .child(
-                button("music-next", "skip-forward", px(20.), if shown.can_next { p.text } else { p.text3 }, cx)
+                button("music-next", "skip-forward", spx(20.), if shown.can_next { p.text } else { p.text3 }, cx)
                     .on_click(|_, window, cx| crate::ui::app::play_next(window, cx)),
             )
             .child(div().pl_2().text_xs().text_color(p.text2).child(format!("{} / {}", clock(shown_time), clock(duration))));
@@ -561,13 +561,13 @@ impl Render for MusicBar {
                 let playlist = state(cx).playlist;
                 navigate(Route::Watch { id: open_id.clone(), playlist, start: None }, window, cx);
             })
-            .child(div().size(px(48.)).flex_none().rounded_md().overflow_hidden().bg(p.surface2).child(cover(&id, px(6.))))
+            .child(div().size(spx(48.)).flex_none().rounded_md().overflow_hidden().bg(p.surface2).child(cover(&id, spx(6.))))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .max_w(px(420.))
+                    .max_w(spx(420.))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(title))
                     .child(div().text_xs().text_color(p.text2).truncate().child(channel)),
             );
@@ -581,7 +581,7 @@ impl Render for MusicBar {
                 ("thumbs-down", true) => "thumbs-down-fill",
                 (name, _) => name,
             };
-            button(button_id, name, px(20.), if rating == value { p.text } else { p.text2 }, cx).on_click(cx.listener(move |_, _, _, cx| {
+            button(button_id, name, spx(20.), if rating == value { p.text } else { p.text2 }, cx).on_click(cx.listener(move |_, _, _, cx| {
                 crate::ui::pages::watch::set_rating(&id, if rating == value { 0 } else { value }, cx);
                 cx.notify();
             }))
@@ -609,7 +609,7 @@ impl Render for MusicBar {
         let vol_slider = div()
             .id("music-vol")
             .relative()
-            .w(px(76.))
+            .w(spx(76.))
             .py_2()
             .mx_1()
             .cursor_pointer()
@@ -618,11 +618,11 @@ impl Render for MusicBar {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(4.))
+                    .h(spx(4.))
                     .rounded_full()
                     .bg(vol_track_bg)
                     .child(div().h_full().rounded_full().w(relative(vol_frac)).bg(p.text))
-                    .child(div().absolute().top(px(-4.)).left(relative(vol_frac)).ml(px(-6.)).size(px(12.)).rounded_full().bg(p.text)),
+                    .child(div().absolute().top(spx(-4.)).left(relative(vol_frac)).ml(spx(-6.)).size(spx(12.)).rounded_full().bg(p.text)),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -638,21 +638,21 @@ impl Render for MusicBar {
             .items_center()
             .gap_1()
             .flex_none()
-            .child(button("music-loop", if shown.looping { "repeat-1" } else { "repeat" }, px(18.), if shown.looping { p.accent } else { p.text2 }, cx).on_click(|_, _, cx| {
+            .child(button("music-loop", if shown.looping { "repeat-1" } else { "repeat" }, spx(18.), if shown.looping { p.accent } else { p.text2 }, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     let l = !p.loop_video;
                     p.set_loop(l);
                     cx.notify();
                 })
             }))
-            .child(button("music-shuffle", "shuffle", px(18.), p.text2, cx).on_click(|_, _, cx| {
+            .child(button("music-shuffle", "shuffle", spx(18.), p.text2, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     if p.queue.len() > 1 {
                         p.shuffle_queue(cx);
                     }
                 })
             }))
-            .child(button("music-mute", vol_icon, px(18.), p.text2, cx).on_click(|_, _, cx| {
+            .child(button("music-mute", vol_icon, spx(18.), p.text2, cx).on_click(|_, _, cx| {
                 player(cx).update(cx, |p, cx| {
                     p.toggle_mute();
                     cx.notify();
@@ -660,7 +660,7 @@ impl Render for MusicBar {
             }))
             .child(vol_slider)
             // opens "Now playing", or goes back from it
-            .child(button("music-expand", if on_watch { "chevron-down" } else { "chevron-up" }, px(20.), p.text, cx).on_click(move |_, window, cx| {
+            .child(button("music-expand", if on_watch { "chevron-down" } else { "chevron-up" }, spx(20.), p.text, cx).on_click(move |_, window, cx| {
                 if on_watch {
                     crate::ui::app::go_back(window, cx);
                 } else {
@@ -668,7 +668,7 @@ impl Render for MusicBar {
                     navigate(Route::Watch { id: expand_id.clone(), playlist, start: None }, window, cx);
                 }
             }))
-            .child(button("music-exit", "x", px(16.), p.text3, cx).on_click(|_, _, cx| set(false, cx)));
+            .child(button("music-exit", "x", spx(16.), p.text3, cx).on_click(|_, _, cx| set(false, cx)));
 
         let drag_capture = self.drag_seek.is_some().then(|| {
             let entity = cx.entity().downgrade();
@@ -716,7 +716,7 @@ impl Render for MusicBar {
             .relative()
             .flex_none()
             .w_full()
-            .h(px(BAR_HEIGHT))
+            .h(spx(BAR_HEIGHT))
             .px_4()
             .flex()
             .items_center()
@@ -743,7 +743,7 @@ impl Render for MusicBar {
                     return;
                 }
                 let next_hover = this.track.get().and_then(|sb| {
-                    let near = ev.position.y >= sb.origin.y - px(6.) && ev.position.y <= sb.origin.y + sb.size.height + px(6.);
+                    let near = ev.position.y >= sb.origin.y - spx(6.) && ev.position.y <= sb.origin.y + sb.size.height + spx(6.);
                     (near && ev.position.x >= sb.origin.x && ev.position.x <= sb.origin.x + sb.size.width).then(|| frac_in(sb, ev.position.x))
                 });
                 if this.hover_frac != next_hover {
