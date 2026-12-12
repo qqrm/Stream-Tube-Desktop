@@ -1177,6 +1177,7 @@ pub fn grid_row_gap() -> Pixels {
 
 pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels) {
     let cfg = store::settings_snapshot().grid_columns as usize;
+    let min_card: f32 = spx(min_card).into();
     let gap: f32 = gap.into();
     let w: f32 = avail.into();
     let cols = if cfg > 0 { cfg } else { (((w + gap) / (min_card + gap)).floor() as usize).clamp(1, 6) };

@@ -1807,13 +1807,13 @@ impl PlayerView {
         let _ = window;
         // Narrow frames (the Shorts player) only get the essential buttons.
         let bar_w = f32::from(self.seek_bounds.get().size.width);
-        let narrow = bar_w > 0.0 && bar_w < 560.0;
+        let narrow = bar_w > 0.0 && bar_w < f32::from(spx(560.));
         // there the volume slider slides out from the volume button on hover (or while
         // dragged); in a very narrow frame it takes the time readout's place meanwhile
         let vol_open = !narrow || self.vol_hover || self.drag_vol;
-        let hide_time = narrow && vol_open && bar_w < 400.0;
-        let compact = bar_w > 0.0 && bar_w < 760.0;
-        let label_jump = bar_w >= 900.0;
+        let hide_time = narrow && vol_open && bar_w < f32::from(spx(400.));
+        let compact = bar_w > 0.0 && bar_w < f32::from(spx(760.));
+        let label_jump = bar_w >= f32::from(spx(900.));
 
         // seek bar: one segment per chapter (2px gaps), hovered chapter grows
         let active = hover.is_some() || self.drag_seek.is_some();

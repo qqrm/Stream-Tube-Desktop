@@ -226,7 +226,7 @@ fn caption_preview(s: &Settings) -> AnyElement {
         .py_0p5()
         .font_family(crate::player::controller::caption_font(&s.caption_font))
         // the player's caption size is for a 720p frame; this box is about a third of that
-        .text_size(px(s.caption_size as f32 * 0.45))
+        .text_size(spx(s.caption_size as f32 * 0.45))
         .text_color(rgba(s.caption_color, s.caption_opacity))
         .when(s.caption_background, |d| d.bg(rgba(s.caption_bg_color, s.caption_bg_opacity)))
         .child(t("Captions look like this"));

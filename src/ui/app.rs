@@ -5143,8 +5143,7 @@ mod scale_tests {
     use gpui_kit::prelude::*;
     use gpui_kit::{TestAppContext, Window, div, point, px};
 
-    use crate::store;
-    use crate::ui::spx;
+    use crate::ui::{set_ui_scale_for_test, spx};
 
     use super::{MenuItem, player_menu};
 
@@ -5186,7 +5185,7 @@ mod scale_tests {
     #[gpui::test]
     fn player_menu_follows_the_interface_size(cx: &mut TestAppContext) {
         for scale in [0.5f32, 1.0, 1.5] {
-            store::set_ui_scale_for_test(scale);
+            let _scale = set_ui_scale_for_test(scale);
             let (menu_w, row_h, icon_w, (check_w, check_h)) = menu_sizes(cx);
             assert_eq!(menu_w, 270.0 * scale, "menu width at {scale}");
             assert_eq!(row_h, 40.0 * scale, "row height at {scale}");
@@ -5194,6 +5193,5 @@ mod scale_tests {
             assert_eq!(check_w, 34.0 * scale, "checkbox width at {scale}");
             assert_eq!(check_h, 14.0 * scale, "checkbox height at {scale}");
         }
-        store::set_ui_scale_for_test(1.0);
     }
 }

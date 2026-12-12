@@ -422,8 +422,36 @@ pub(crate) fn thumbnail_corner_scale() -> f32 {
 
 /// The interface scale the user picked (1.0 = 100%), clamped to its range.
 pub(crate) fn ui_scale() -> f32 {
+    #[cfg(test)]
+    if let Some(scale) = UI_SCALE_OVERRIDE.with(|s| s.get()) {
+        return scale;
+    }
     // the same clamped scale the rem-based helpers get, so both kinds of length agree
     f32::from(ui_rem_size()) / 16.0
+}
+
+/// A per-thread scale override for tests, so one test can exercise several sizes
+/// without touching the process-wide settings another test may read.
+#[cfg(test)]
+thread_local! {
+    static UI_SCALE_OVERRIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct UiScaleGuard(Option<f32>);
+
+#[cfg(test)]
+impl Drop for UiScaleGuard {
+    fn drop(&mut self) {
+        UI_SCALE_OVERRIDE.with(|s| s.set(self.0));
+    }
+}
+
+/// Overrides the interface scale on this thread until the returned guard drops.
+#[cfg(test)]
+pub(crate) fn set_ui_scale_for_test(scale: f32) -> UiScaleGuard {
+    let prev = UI_SCALE_OVERRIDE.with(|s| s.replace(Some(scale)));
+    UiScaleGuard(prev)
 }
 
 /// A design length in the UI's pixels, scaled by the interface size setting.

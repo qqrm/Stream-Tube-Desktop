@@ -1921,7 +1921,7 @@ impl WatchPage {
         }
         let autoplay = s.autoplay_next;
         let width = s.up_next_thumbnail_width;
-        let thumb_size = size(px(width as f32), px((width * 9 / 16) as f32));
+        let thumb_size = size(spx(width as f32), spx((width * 9 / 16) as f32));
         let mut col = div().flex().flex_col().gap_2().child(
             div()
                 .flex()

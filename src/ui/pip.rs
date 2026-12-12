@@ -247,6 +247,11 @@ impl PipView {
 
 impl Render for PipView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the interface size can change while this window is open
+        let rem = ui_rem_size();
+        if (f32::from(window.rem_size()) - f32::from(rem)).abs() > 0.01 {
+            window.set_rem_size(rem);
+        }
         // the player's right-click menu opens here, at the pointer (#280)
         let menu = crate::ui::app::menu_element(window, cx);
         div()

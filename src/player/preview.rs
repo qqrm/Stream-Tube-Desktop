@@ -345,7 +345,7 @@ fn clock(secs: f64) -> String {
 
 impl Render for PreviewView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let radius = px(12. * store::settings_snapshot().thumb_radius / 12.);
+        let radius = spx(12.) * crate::ui::thumbnail_corner_scale();
         let accent = cx.try_global::<crate::ui::Pal>().map(|p| p.accent).unwrap_or(red());
         let (frame, pos, dur) = {
             let p = self.preview.read(cx);
