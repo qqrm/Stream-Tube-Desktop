@@ -62,10 +62,22 @@ pub struct UiState {
     pub drawer_open: bool,
     /// the collapsed sidebar is expanded because the pointer is over it
     pub sidebar_hover: bool,
+    /// the watch page is in its idle immersive layout (chrome hidden)
+    pub idle_immersive: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
 impl Global for UiState {}
+
+/// Press/drag state of the topbar wordmark: a plain click navigates, a drag
+/// past a few pixels moves the window instead.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum LogoDrag {
+    #[default]
+    Idle,
+    Pressed(Point<Pixels>),
+    Moving,
+}
 
 const COLLAPSED_SIDEBAR_WIDTH: f32 = 88.0;
 /// youtube.com's menu breakpoints: narrower than the first, the menu shrinks to the rail;
@@ -414,14 +426,14 @@ fn set_main_window_on_top(on: bool) -> bool {
             if pid != std::process::id() {
                 return 1;
             }
-            // The main window carries "<page> - Stream Tube" as its title:
+            // The main window carries "<page> - BetterTube" as its title:
             // prefer it outright (even tray-hidden, where applicable
             // becomes false rather than restyling some other window)
             let mut title_buf = [0u16; 128];
             let title_len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
             if title_len > 0 {
                 let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
-                if title.contains("Stream Tube") {
+                if title.contains("BetterTube") || title.contains("Stream Tube") {
                     if unsafe { IsWindowVisible(hwnd) } != 0 {
                         FOUND.store(hwnd, Ordering::SeqCst);
                     }
@@ -1919,7 +1931,7 @@ impl AppView {
                             div()
                                 .text_xs()
                                 .text_color(p.text3)
-                                .child(t("Videos you watch in Stream Tube then show in your YouTube history, and your phone and TV resume them where you stopped. The window uses its own empty profile, which is deleted afterwards.")),
+                                .child(t("Videos you watch in BetterTube then show in your YouTube history, and your phone and TV resume them where you stopped. The window uses its own empty profile, which is deleted afterwards.")),
                         )
                         .child(
                             div()
@@ -2205,7 +2217,7 @@ impl AppView {
             self.history.remove(0);
         }
         self.forward.clear();
-        window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        window.set_window_title(&format!("{} - BetterTube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -2382,7 +2394,7 @@ impl AppView {
             let new_route = self.route.clone();
             self.stop_on_leave(&old_route, &new_route, cx);
         }
-        window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        window.set_window_title(&format!("{} - BetterTube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -2626,9 +2638,15 @@ impl AppView {
         self.tabs.len() >= 2 || store::settings_snapshot().always_show_tab_bar
     }
 
+    /// The separate vertical browser tab bar (its own column, unlike the
+    /// page sidebar): shown at sidebar widths and up, on every route.
+    fn browser_tab_bar_shown(&self, cx: &App) -> bool {
+        store::settings_snapshot().vertical_tabs && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
+    }
+
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // vertical tabs live in the sidebar instead (the watch page hides it)
-        if store::settings_snapshot().vertical_tabs && !matches!(self.route, Route::Watch { .. }) {
+        // with the vertical browser tab bar the horizontal strip is redundant
+        if self.browser_tab_bar_shown(cx) {
             return None;
         }
         if !self.tab_bar_visible() {
@@ -2776,41 +2794,42 @@ impl AppView {
         Some(strip.into_any_element())
     }
 
-    /// The tab list stacked in the sidebar (vertical tabs). `compact` draws the
-    /// icon-only list used when the sidebar is a rail.
-    fn render_vertical_tabs(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// The browser tab bar: a separate vertical column of open tabs, next to
+    /// (not inside) the page sidebar, with a mini-player for the latest
+    /// playing video pinned at its bottom.
+    fn render_browser_tab_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         let m = move |v: f32| px(v * scale);
-        let mut col = div().id("vtabs").flex().flex_col().flex_none().gap_1().pb_1();
+        // which video each live player is on, and whether it is playing
+        let mut playing_by_video: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        {
+            let mut entities = vec![player(cx)];
+            for e in tab_players(cx) {
+                if e.entity_id() != entities[0].entity_id() {
+                    entities.push(e);
+                }
+            }
+            for e in &entities {
+                let pl = e.read(cx);
+                if let Some(v) = &pl.video {
+                    let playing = !pl.paused && !pl.eof && pl.error.is_none() && pl.init_error.is_none();
+                    playing_by_video.insert(v.id.clone(), playing);
+                }
+            }
+        }
+        let mut col = div().flex().flex_col().gap_1();
         for i in 0..self.tabs.len() {
             let active = i == self.active_tab;
             let pinned = self.tabs[i].pinned;
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
-            if compact {
-                col = col.child(
-                    div()
-                        .id(("vtab", id))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .h(m(34.).max(px(24.)))
-                        .w_full()
-                        .rounded_lg()
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(p.surface2))
-                        .when(!active, |d| d.hover(|d| d.bg(p.hover)))
-                        .child(icon(Self::tab_icon(&route)).size_4().text_color(if active { p.accent } else { p.text2 }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                this.switch_tab(i, window, cx);
-                            }
-                        })),
-                );
-                continue;
-            }
+            let playing = match &route {
+                Route::Watch { id, .. } => playing_by_video.get(id).copied(),
+                Route::Shorts(Some(id)) => playing_by_video.get(id).copied(),
+                _ => None,
+            };
             col = col.child(
                 div()
                     .id(("vtab", id))
@@ -2882,6 +2901,12 @@ impl AppView {
                             .text_color(if active { p.text } else { p.text2 })
                             .child(label),
                     )
+                    .when(playing == Some(true), |d| {
+                        d.child(icon("volume-2").size_3p5().text_color(p.accent))
+                    })
+                    .when(playing == Some(false), |d| {
+                        d.child(icon("volume-x").size_3p5().text_color(p.text2))
+                    })
                     .when(pinned, |d| {
                         d.child(
                             div()
@@ -2915,21 +2940,175 @@ impl AppView {
                     }),
             );
         }
-        col = col.child(
+        let list = div()
+            .id("browser-tabs-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .overflow_y_scroll()
+            .child(col);
+        let mut outer = div()
+            .id("browser-tabs")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(m(208.).max(px(168.)))
+            .h_full()
+            .px_2()
+            .pt_2()
+            .pb_2()
+            .bg(p.bg)
+            .border_r_1()
+            .border_color(p.border)
+            .child(list)
+            .child(div().mx_1().my_2().h(px(1.)).bg(p.border))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("browser-tab-new")
+                            .flex()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .h(m(30.).max(px(22.)))
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(p.hover))
+                            .child(icon("plus").size_4().text_color(p.text2))
+                            .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                    )
+                    .child(icon_button("browser-tab-settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))),
+            );
+        if let Some(mini) = self.render_tab_mini_player(cx) {
+            outer = outer.child(div().mx_1().mt_2().h(px(1.)).bg(p.border)).child(mini);
+        }
+        outer.into_any_element()
+    }
+
+    /// Which tab owns a video: by its live route, its parked playback
+    /// snapshot, or its own player in independent-tab-playback mode.
+    fn tab_index_for_video(&self, vid: &str, cx: &App) -> Option<usize> {
+        for i in 0..self.tabs.len() {
+            let route = if i == self.active_tab { &self.route } else { &self.tabs[i].route };
+            let route_id = match route {
+                Route::Watch { id, .. } => Some(id.as_str()),
+                Route::Shorts(Some(id)) => Some(id.as_str()),
+                _ => None,
+            };
+            if route_id == Some(vid) {
+                return Some(i);
+            }
+            if let Some((pid, ..)) = &self.tabs[i].playback {
+                if pid == vid {
+                    return Some(i);
+                }
+            }
+            if let Some(pl) = &self.tabs[i].player {
+                if pl.read(cx).video.as_ref().is_some_and(|v| v.id == vid) {
+                    return Some(i);
+                }
+            }
+        }
+        None
+    }
+
+    /// The latest playing video as a compact player at the bottom of the
+    /// browser tab bar: title, play/pause and stop. Only the most recently
+    /// playing tab is shown; several playing tabs at once is not useful here.
+    fn render_tab_mini_player(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = pal(cx);
+        let mut entities = vec![player(cx)];
+        for e in tab_players(cx) {
+            if e.entity_id() != entities[0].entity_id() {
+                entities.push(e);
+            }
+        }
+        let mut latest: Option<(Entity<Player>, String, String, String, bool)> = None;
+        for e in entities {
+            let pl = e.read(cx);
+            if let Some(v) = &pl.video {
+                if !pl.eof {
+                    latest = Some((e.clone(), v.id.clone(), v.title.clone(), v.channel_name.clone(), pl.paused));
+                }
+            }
+        }
+        let (entity, vid, title, channel, paused) = latest?;
+        let owner = self.tab_index_for_video(&vid, cx);
+        let ent_play = entity.clone();
+        let ent_stop = entity.clone();
+        let mut card = div()
+            .id("tab-mini-player")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded_lg()
+            .bg(p.surface2)
+            .child(
+                div()
+                    .id("tab-mini-title")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .child(icon(if paused { "volume-x" } else { "volume-2" }).size_3p5().text_color(if paused { p.text2 } else { p.accent }))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(i) = owner {
+                            this.switch_tab(i, window, cx);
+                        }
+                    })),
+            );
+        if !channel.is_empty() {
+            card = card.child(div().px_2().truncate().text_xs().text_color(p.text2).child(channel));
+        }
+        card = card.child(
             div()
-                .id("vtab-new")
                 .flex()
+                .flex_none()
                 .items_center()
-                .justify_center()
-                .h(m(30.).max(px(22.)))
-                .w_full()
-                .rounded_lg()
-                .cursor_pointer()
-                .hover(|d| d.bg(p.hover))
-                .child(icon("plus").size_4().text_color(p.text2))
-                .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                .gap_1()
+                .child(
+                    div()
+                        .id("tab-mini-playpause")
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .h(spx(26.))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.hover))
+                        .child(icon(if paused { "play-fill" } else { "pause-fill" }).size_4().text_color(p.text))
+                        .on_click(move |_, _, cx| {
+                            ent_play.update(cx, |pl, cx| pl.toggle_pause_with_feedback(cx));
+                        }),
+                )
+                .child(
+                    div()
+                        .id("tab-mini-stop")
+                        .flex()
+                        .flex_none()
+                        .size(spx(26.))
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.hover))
+                        .child(icon("x").size_4().text_color(p.text2))
+                        .on_click(move |_, _, cx| {
+                            ent_stop.update(cx, |pl, cx| pl.stop(cx));
+                        }),
+                ),
         );
-        col.into_any_element()
+        Some(card.into_any_element())
     }
 
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2964,7 +3143,7 @@ impl AppView {
                     self.page = build_page(&self.route.clone(), window, cx);
                 }
             }
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            window.set_window_title(&format!("{} - BetterTube", self.route.title()));
             cx.notify();
         }
     }
@@ -2992,7 +3171,7 @@ impl AppView {
                     self.page = build_page(&self.route.clone(), window, cx);
                 }
             }
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            window.set_window_title(&format!("{} - BetterTube", self.route.title()));
             cx.notify();
         }
     }
@@ -3730,12 +3909,24 @@ impl AppView {
         let rem = window.rem_size();
         let roomy = width >= rem * 62.5;
         let wide = width >= rem * 56.;
+        // with the vertical browser tab bar, the topbar's + and Settings would
+        // duplicate the bar's own buttons, and the downloads button only
+        // earns its space while there are downloads
+        let show_vtabs = store::settings_snapshot().vertical_tabs && width >= spx(NO_SIDEBAR_BELOW);
+        let dl_show = store::settings_snapshot().show_downloads_button
+            && cx
+                .try_global::<crate::downloads::Downloads>()
+                .is_some_and(|d| !d.jobs.lock().is_empty());
+        let logo_gesture = window
+            .use_state(cx, |_, _| std::rc::Rc::new(std::cell::Cell::new(LogoDrag::Idle)))
+            .read(cx)
+            .clone();
         let bar = div()
             .id("topbar")
             .flex()
             .flex_none()
             .items_center()
-            .h(spx(56.))
+            .h(spx(44.))
             .pl_4()
             .bg(p.bg)
             .child(
@@ -3766,10 +3957,12 @@ impl AppView {
                     )
                     .when(roomy, |d| {
                         d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
-                            .child(
-                                icon_button("new-tab", "plus", cx)
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
-                            )
+                            .when(!show_vtabs, |d| {
+                                d.child(
+                                    icon_button("new-tab", "plus", cx)
+                                        .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                                )
+                            })
                     })
                     .child(
                         div()
@@ -3778,11 +3971,42 @@ impl AppView {
                             .items_center()
                             .gap_1()
                             .ml_2()
+                            .px_1()
                             .cursor_pointer()
-                            .on_click(Self::open_route_click(Route::Home, cx))
-                            .on_aux_click(Self::middle_click_new_tab(Route::Home, cx))
-                            .child(crate::ui::logo(spx(28.)))
-                            .when(wide, |d| d.child(crate::ui::wordmark(cx))),
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let gesture = logo_gesture.clone();
+                                    move |_, ev: &MouseDownEvent, _, _| gesture.set(LogoDrag::Pressed(ev.position))
+                                }),
+                            )
+                            .on_mouse_move(cx.listener({
+                                let gesture = logo_gesture.clone();
+                                move |_, ev: &MouseMoveEvent, window, _| {
+                                    if let LogoDrag::Pressed(origin) = gesture.get() {
+                                        if (ev.position - origin).magnitude() >= 5. {
+                                            gesture.set(LogoDrag::Moving);
+                                            crate::ui::pip::begin_window_move(window);
+                                        }
+                                    }
+                                }
+                            }))
+                            .on_click(cx.listener({
+                                let gesture = logo_gesture.clone();
+                                move |this, _, window, cx| {
+                                    // a drag moved the window; a plain click goes to Subscriptions
+                                    if gesture.replace(LogoDrag::Idle) == LogoDrag::Moving {
+                                        return;
+                                    }
+                                    if window.modifiers().secondary(cx) {
+                                        this.new_tab(Route::Subscriptions, false, window, cx);
+                                    } else {
+                                        this.go(Route::Subscriptions, window, cx);
+                                    }
+                                }
+                            }))
+                            .on_aux_click(Self::middle_click_new_tab(Route::Subscriptions, cx))
+                            .child(crate::ui::wordmark(cx)),
                     ),
             )
             // Native caption hit testing must leave the controls clickable.
@@ -3792,10 +4016,10 @@ impl AppView {
                     .relative()
                     .flex()
                     .items_center()
-                    // YouTube-width search box that gives way on narrow windows
+                    // search box that gives way on narrow windows
                     .flex_shrink(1.)
                     .min_w(spx(160.))
-                    .w(spx(640.))
+                    .w(spx(320.))
                     .child(
                         div()
                             .flex()
@@ -3893,8 +4117,8 @@ impl AppView {
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .child(self.render_dl_button(cx))
-                    .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
+                    .when(dl_show, |d| d.child(self.render_dl_button(cx)))
+                    .when(!show_vtabs, |d| d.child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx)))))
                     .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
@@ -4113,15 +4337,10 @@ impl AppView {
                 .w(spx(COLLAPSED_SIDEBAR_WIDTH).max(px(52.)))
                 .px_1()
                 .pt_1();
-            if s.vertical_tabs {
-                rail_col = rail_col
-                    .child(self.render_vertical_tabs(true, cx))
-                    .child(div().mx_2().my_2().h(px(1.)).bg(p.border));
-            }
             rail_col = rail_col
                 .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
                 .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+                .when(!s.hide_subscriptions_section, |d| d.child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
                 .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
             if s.sidebar_hover {
@@ -4187,13 +4406,10 @@ impl AppView {
             .pt_1()
             .pb_4()
             .overflow_y_scroll();
-        if s.vertical_tabs {
-            col = col.child(self.render_vertical_tabs(false, cx)).child(div().mx_1().my_2().h(px(1.)).bg(p.border));
-        }
         col = col
             .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
             .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-            .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+            .when(!s.hide_subscriptions_section, |d| d.child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
             .child(sep())
             .child(Self::bind_sidebar_nav(
                 heading("You").id("s-you").cursor_pointer().rounded_lg().h(spx(38.).max(px(26.))).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
@@ -4234,7 +4450,7 @@ impl AppView {
         }
         col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
 
-        if !subs.is_empty() {
+        if !s.hide_subscriptions_section && !subs.is_empty() {
             const SHOWN: usize = 7;
             col = col.child(sep()).child(
                 div()
@@ -4528,7 +4744,7 @@ impl AppView {
         }
         let has_installer = cfg!(windows) && rel.asset.is_some();
         let size = rel.asset.as_ref().map(|a| a.size).filter(|s| *s > 0).map(|s| format!("{:.0} MB", s as f64 / 1_048_576.0));
-        let version = rel.name.trim_start_matches("Stream Tube").trim().trim_start_matches('v').to_string();
+        let version = rel.name.trim_start_matches("Stream Tube").trim_start_matches("BetterTube").trim().trim_start_matches('v').to_string();
         let accent = crate::ui::app_icon::icon_accent(store::settings_snapshot().accent);
         let [c0, _, c2] = crate::ui::app_icon::accent_stops(accent);
         let mut meta = vec![tf!("You have {0}", crate::updater::current_version())];
@@ -4586,7 +4802,7 @@ impl AppView {
                     .child(icon("sparkles").size_3p5().text_color(white()))
                     .child(t("New version")),
             )
-            .child(div().text_3xl().font_weight(FontWeight::BOLD).text_color(white()).child(format!("Stream Tube {version}")))
+            .child(div().text_3xl().font_weight(FontWeight::BOLD).text_color(white()).child(format!("BetterTube {version}")))
             .child(div().text_sm().text_color(hsla(0., 0., 1., 0.85)).child(meta.join(", ")));
 
         let mut body = div().flex().flex_col().gap_4().p_6();
@@ -4644,7 +4860,7 @@ impl AppView {
                                 ),
                         ),
                     )
-                    .child(div().text_xs().text_color(p.text2).child(t("Stream Tube restarts by itself when it's done."))),
+                    .child(div().text_xs().text_color(p.text2).child(t("BetterTube restarts by itself when it's done."))),
             );
             return div().flex().flex_col().child(hero).child(body).into_any_element();
         }
@@ -5037,7 +5253,7 @@ impl Render for AppView {
         if std::mem::take(&mut self.rebuild_page) {
             crate::ui::slot::clear_slot(cx);
             self.page = build_page(&self.route, window, cx);
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            window.set_window_title(&format!("{} - BetterTube", self.route.title()));
         } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
             if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {
@@ -5070,17 +5286,19 @@ impl Render for AppView {
         }
         let drawer_open = self.drawer_open;
         let ui = *cx.global::<UiState>();
-        if ui.viewport != vp || ui.shorts != is_shorts || ui.tab_bar_open != tab_bar_open || ui.drawer_open != drawer_open {
+        if ui.viewport != vp || ui.shorts != is_shorts || ui.tab_bar_open != tab_bar_open || ui.drawer_open != drawer_open || (ui.idle_immersive && !is_watch) {
             let ui = cx.global_mut::<UiState>();
             ui.viewport = vp;
             ui.shorts = is_shorts;
             ui.tab_bar_open = tab_bar_open;
             ui.drawer_open = drawer_open;
+            // leaving the watch page ends any idle immersive episode
+            ui.idle_immersive = ui.idle_immersive && is_watch;
         }
         // backstop sync (the timely path is the player observer, above):
         // AppView is a cached child and does not re-render on pause alone
         self.sync_on_top(cx);
-        let fullscreen = ui.fullscreen && (is_watch || is_shorts);
+        let fullscreen = (ui.fullscreen && (is_watch || is_shorts)) || ui.idle_immersive;
         let mut root = div()
             .image_cache(self.images.clone())
             .id("app-root")
@@ -5202,11 +5420,13 @@ impl Render for AppView {
                             .on_click(|_, _, cx| set_incognito(false, cx)),
                     )
             });
+            let browser_tabs = self.browser_tab_bar_shown(cx).then(|| self.render_browser_tab_bar(cx));
             root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).children(incognito_banner).child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .children(browser_tabs)
                     .children(sidebar)
                     .child(page_area.flex_1().min_w_0().h_full()),
             );
@@ -5303,7 +5523,7 @@ fn drag_gap(id: &'static str) -> Stateful<Div> {
     let gap = div()
         .id(id)
         .relative()
-        .h(spx(56.))
+        .h(spx(44.))
         .window_control_area(WindowControlArea::Drag)
         .child(control_rect(WindowControlArea::Drag));
     #[cfg(target_os = "linux")]
@@ -5328,7 +5548,7 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
             .items_center()
             .justify_center()
             .w(spx(46.))
-            .h(spx(56.))
+            .h(spx(44.))
             .relative()
             .text_color(p.text)
             .window_control_area(area)

@@ -766,7 +766,7 @@ impl SettingsPage {
             ))
             .child(row(
                 "Vertical tabs",
-                "Stack the tabs in the sidebar instead of a strip above the page",
+                "Show open tabs as a separate vertical bar instead of a strip above the page",
                 switch("vtabs", s.vertical_tabs, |s, v| s.vertical_tabs = v, cx),
                 cx,
             ))
@@ -776,9 +776,27 @@ impl SettingsPage {
                 switch("shover", s.sidebar_hover, |s, v| s.sidebar_hover = v, cx),
                 cx,
             ))
+            .child(row(
+                "Hide Subscriptions section",
+                "Hide Subscriptions and its channel list in the sidebar",
+                switch("hide-subs-sec", s.hide_subscriptions_section, |s, v| s.hide_subscriptions_section = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Downloads button",
+                "Show the downloads button in the top bar while there are downloads",
+                switch("dl-btn", s.show_downloads_button, |s, v| s.show_downloads_button = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Hide update button",
+                "Don't show the update dialog on startup or the Update button here",
+                switch("hide-upd", s.hide_update_button, |s, v| s.hide_update_button = v, cx),
+                cx,
+            ))
             .when(cfg!(windows), |card| card.child(row(
                 "Minimize to tray",
-                "Keep Stream Tube open in the Windows notification area when you minimize or close it",
+                "Keep BetterTube open in the Windows notification area when you minimize or close it",
                 switch("minimize-to-tray", s.minimize_to_tray, |s, v| s.minimize_to_tray = v, cx),
                 cx,
             )))
@@ -1394,7 +1412,7 @@ impl SettingsPage {
         let s = store::settings_snapshot();
         let mpv = crate::player::mpv::available();
         card(cx)
-            .child(row("Stream Tube", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
+            .child(row("BetterTube", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
             .child(row("Video engine", if mpv { "libmpv" } else if cfg!(windows) { "libmpv-2.dll not found" } else { "libmpv not found (install the libmpv package)" }, div(), cx))
             .child(row("yt-dlp", self.ytdlp_version.as_deref().unwrap_or("not installed"), div(), cx))
             .child({
@@ -1410,9 +1428,13 @@ impl SettingsPage {
                     Status::Downloading(_, f) => tf!("Downloading… {0}%", format_args!("{:.0}", f * 100.0)),
                     Status::Error(e) => tf!("Could not check: {0}", e),
                 };
-                let btn = match &status {
-                    Status::Available(_) => pill("upd-show", Some("download"), "Update", cx).on_click(|_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx)),
-                    _ => pill("upd-check", Some("refresh-cw"), "Check for updates", cx).on_click(|_, _, cx| crate::updater::check_now(true, cx)),
+                let btn: AnyElement = if s.hide_update_button {
+                    div().into_any_element()
+                } else {
+                    match &status {
+                        Status::Available(_) => pill("upd-show", Some("download"), "Update", cx).on_click(|_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx)).into_any_element(),
+                        _ => pill("upd-check", Some("refresh-cw"), "Check for updates", cx).on_click(|_, _, cx| crate::updater::check_now(true, cx)).into_any_element(),
+                    }
                 };
                 row("Updates", &text, btn, cx)
             })

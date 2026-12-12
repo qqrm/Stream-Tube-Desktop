@@ -135,10 +135,16 @@ pub struct Settings {
     pub external_player: String,
     // appearance / player customization
     pub ui_scale: f32,
-    /// vertical tab list in the sidebar instead of a tab strip on top
+    /// separate vertical tab bar instead of a tab strip on top
     pub vertical_tabs: bool,
     /// the collapsed sidebar expands while the pointer is over it
     pub sidebar_hover: bool,
+    /// hide the Subscriptions entry and channel list in the sidebar
+    pub hide_subscriptions_section: bool,
+    /// hide the Updates button in Settings and the auto update dialog
+    pub hide_update_button: bool,
+    /// show the topbar downloads button while there are downloads
+    pub show_downloads_button: bool,
     pub density: String,
     pub thumb_radius: f32,
     pub caption_size: u32,
@@ -314,6 +320,9 @@ impl Default for Settings {
             ui_scale: UI_SCALE_DEFAULT,
             vertical_tabs: false,
             sidebar_hover: false,
+            hide_subscriptions_section: false,
+            hide_update_button: false,
+            show_downloads_button: true,
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,
@@ -1785,6 +1794,14 @@ mod settings_tests {
         let off = Settings { miniplayer_on_leave: false, ..old };
         let restored = settings_from_value(serde_json::to_value(off).unwrap());
         assert!(!restored.miniplayer_on_leave);
+    }
+
+    #[test]
+    fn chrome_toggles_default_to_visible() {
+        let s = settings_from_value(serde_json::json!({}));
+        assert!(!s.hide_subscriptions_section);
+        assert!(!s.hide_update_button);
+        assert!(s.show_downloads_button);
     }
 
     #[test]

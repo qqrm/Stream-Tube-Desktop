@@ -57,7 +57,9 @@ lto = "thin"
 [profile.dev]
 opt-level = 1
 
-[target.'cfg(windows)'.build-dependencies]
+# unconditional: the build script references it whenever the target is
+# Windows (including cargo-xwin builds from a Linux host)
+[build-dependencies]
 embed-resource = "3"
 
 [dev-dependencies]

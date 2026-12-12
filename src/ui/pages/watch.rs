@@ -2155,6 +2155,11 @@ impl Render for WatchPage {
                 self.live_chat_shown(),
             )
         };
+        // the shell hides all chrome (top bar, tab bar) while immersive, so
+        // only the video is left, like in a dedicated player
+        if ui.idle_immersive != immersive {
+            cx.global_mut::<UiState>().idle_immersive = immersive;
+        }
         // infinite scroll: comments, then related
         if !immersive && near_bottom(&self.scroll, 600.0) {
             if let Some(Load::Ready(c)) = &self.comments {
@@ -2263,24 +2268,22 @@ impl Render for WatchPage {
         // activity or pause) restores the page layout at once
         if immersive {
             let (nw, nh) = (f32::from(primary_w), f32::from(player_h));
-            let fh = (f32::from(vp.height)
-                - f32::from(spx(56.))
-                - if ui.tab_bar_open { f32::from(spx(crate::ui::app::TAB_BAR_HEIGHT)) } else { 0. }
-                - if crate::incognito::active() { f32::from(spx(30.)) } else { 0. }
-                - 24.)
-            .max(nh);
-            let fw = f32::from(vp.width) - 48.;
+            // the shell chrome is hidden while immersive, so the video gets
+            // the whole window minus a small margin (the aspect mode keeps
+            // it uncropped inside this box)
+            let fh = (f32::from(vp.height) - 16.).max(nh);
+            let fw = f32::from(vp.width) - 16.;
             let nx = if two_col {
-                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(24.)
+                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(8.)
             } else {
-                24.
+                8.
             };
             let since = crate::player::controller::player(cx).read(cx).immersive_since;
             let raw_t = since.map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.)).unwrap_or(1.);
             let t = ease_out_quint()(raw_t);
             let enter = div()
-                .ml(px(nx + (24. - nx) * t))
-                .mt(px(24.))
+                .ml(px(8. + (nx - 8.) * (1. - t)))
+                .mt(px(8.))
                 .w(px(nw + (fw - nw) * t))
                 .h(px(nh + (fh - nh) * t))
                 .flex_none()

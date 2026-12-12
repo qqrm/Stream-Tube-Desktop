@@ -241,7 +241,7 @@ pub fn check_now(manual: bool, cx: &mut App) {
             Ok(None) => {
                 set_status(Status::UpToDate, cx);
                 if manual {
-                    toast(cx, tf!("Stream Tube {0} is the latest version", current_version()));
+                    toast(cx, tf!("BetterTube {0} is the latest version", current_version()));
                 }
             }
             Err(e) => {
@@ -277,6 +277,9 @@ pub fn check_on_startup(cx: &mut App) {
 }
 
 fn show_dialog(cx: &mut App) {
+    if store::settings_snapshot().hide_update_button {
+        return;
+    }
     if let Some(w) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
         let _ = w.update(cx, |_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx));
     }
