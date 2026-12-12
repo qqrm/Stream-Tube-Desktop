@@ -64,6 +64,8 @@ pub struct UiState {
     pub sidebar_hover: bool,
     /// the watch page is in its idle immersive layout (chrome hidden)
     pub idle_immersive: bool,
+    /// the whole left panel is hidden (panel toggle; rail/expanded is sidebar_open)
+    pub panel_hidden: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
@@ -1393,7 +1395,8 @@ impl AppView {
         crate::idle_inhibit::set_main_window(cx, window);
         cx.set_global(AppHandle(cx.entity().downgrade()));
         let sidebar_open = store::kv_get("sidebar_open").and_then(|s| s.parse().ok()).unwrap_or(true);
-        cx.set_global(UiState { sidebar_open, ..Default::default() });
+        let panel_hidden = store::kv_get("left_panel_hidden").and_then(|s| s.parse().ok()).unwrap_or(false);
+        cx.set_global(UiState { sidebar_open, panel_hidden, ..Default::default() });
         cx.set_global(OpenMenu::default());
         crate::downloads::load_history(cx);
         cx.set_global(crate::ui::cards::Watched(store::progress_map()));
@@ -2637,7 +2640,73 @@ impl AppView {
     /// The separate vertical browser tab bar (its own column, unlike the
     /// page sidebar): shown at sidebar widths and up, on every route.
     fn browser_tab_bar_shown(&self, cx: &App) -> bool {
-        store::settings_snapshot().vertical_tabs && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
+        store::settings_snapshot().vertical_tabs && !cx.global::<UiState>().panel_hidden && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
+    }
+
+    /// Show/hide the whole left panel (the panel toggle button and the app
+    /// menu's panel item). In drawer contexts this toggles the drawer
+    /// instead, like the old hamburger did.
+    fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_is_drawer(window) {
+            self.drawer_open ^= true;
+        } else if store::settings_snapshot().vertical_tabs {
+            let hidden = {
+                let ui = cx.global_mut::<UiState>();
+                ui.panel_hidden = !ui.panel_hidden;
+                ui.sidebar_hover = false;
+                ui.panel_hidden
+            };
+            store::kv_set("left_panel_hidden", &hidden.to_string());
+        } else {
+            // classic sidebar: the toggle collapses it to the rail and back
+            let open = {
+                let ui = cx.global_mut::<UiState>();
+                ui.sidebar_open = !ui.sidebar_open;
+                ui.sidebar_hover = false;
+                ui.sidebar_open
+            };
+            store::kv_set("sidebar_open", &open.to_string());
+        }
+        cx.refresh_windows();
+    }
+
+    /// The hamburger menu: app commands, not the panel (that has its own
+    /// panel icon beside it, like in VS Code).
+    fn open_app_menu(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let panel_hidden = cx.global::<UiState>().panel_hidden;
+        let (panel_icon, panel_label) = if store::settings_snapshot().vertical_tabs {
+            if panel_hidden {
+                ("panel-left-open", t("Show panel"))
+            } else {
+                ("panel-left-close", t("Hide panel"))
+            }
+        } else if cx.global::<UiState>().sidebar_open {
+            ("panel-left-close", t("Collapse panel"))
+        } else {
+            ("panel-left-open", t("Expand panel"))
+        };
+        let items = vec![
+            MenuItem::new("plus", t("New Tab"), |window, cx| {
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| a.new_tab(Route::Home, true, window, cx));
+                }
+            }),
+            MenuItem::new("history", t("History"), |window, cx| navigate(Route::History, window, cx)),
+            MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
+            MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
+            MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
+            MenuItem::new(
+                panel_icon,
+                panel_label,
+                |window, cx| {
+                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                        app.update(cx, |a, cx| a.toggle_panel(window, cx));
+                    }
+                },
+            )
+            .divider(true),
+        ];
+        open_menu(pos, items, window, cx);
     }
 
     fn render_tabs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -4107,7 +4176,8 @@ impl AppView {
         // with the vertical browser tab bar, the topbar's + and Settings would
         // duplicate the bar's own buttons, and the downloads button only
         // earns its space while there are downloads
-        let show_vtabs = store::settings_snapshot().vertical_tabs && width >= spx(NO_SIDEBAR_BELOW);
+        let panel_hidden = cx.global::<UiState>().panel_hidden;
+        let show_vtabs = store::settings_snapshot().vertical_tabs && !panel_hidden && width >= spx(NO_SIDEBAR_BELOW);
         let dl_show = store::settings_snapshot().show_downloads_button
             && cx
                 .try_global::<crate::downloads::Downloads>()
@@ -4129,17 +4199,27 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, _, window, cx| {
-                        if this.menu_is_drawer(window) {
-                            this.drawer_open ^= true;
-                        } else {
-                            let ui = cx.global_mut::<UiState>();
-                            ui.sidebar_open ^= true;
-                            store::kv_set("sidebar_open", &ui.sidebar_open.to_string());
-                            ui.sidebar_hover = false;
-                        }
-                        cx.refresh_windows();
+                    .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, ev, window, cx| {
+                        let pos = match &ev {
+                            ClickEvent::Mouse(click) => click.down.position,
+                            _ => return,
+                        };
+                        this.open_app_menu(pos, window, cx);
                     })))
+                    .child(
+                        icon_button(
+                            "toggle-panel",
+                            if store::settings_snapshot().vertical_tabs {
+                                if panel_hidden { "panel-left-open" } else { "panel-left-close" }
+                            } else if cx.global::<UiState>().sidebar_open {
+                                "panel-left-close"
+                            } else {
+                                "panel-left-open"
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+                    )
                     .child(
                         icon_button("back", "arrow-left", cx)
                             .when(!can_back, |d| d.opacity(0.35))
@@ -5587,6 +5667,9 @@ impl Render for AppView {
             let sidebar = if self.browser_tab_bar_shown(cx) {
                 // Zen mode: one left panel (main + library + open tabs)
                 Some(self.render_left_panel(false, cx))
+            } else if store::settings_snapshot().vertical_tabs && vp.width >= spx(NO_SIDEBAR_BELOW) {
+                // panel hidden by its toggle: no left column at all
+                None
             } else if is_watch || vp.width < spx(NO_SIDEBAR_BELOW) {
                 // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
                 None
