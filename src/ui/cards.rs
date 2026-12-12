@@ -288,7 +288,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
     }));
     let hid = v.clone();
-    items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
+    items.push(MenuItem::new("eye-off", t("Hide on this device"), move |_, cx| hide_video(&hid, cx)));
     // only when the account can actually carry the signal, so the item never
     // pretends to do what a local hide already does
     if let Some(token) = v.feedback_token.clone().filter(|_| crate::api::history::Account::current().is_some()) {
@@ -370,8 +370,8 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
     .detach();
 }
 
-/// Top-right × on a video card; same as the menu's Hide video. Shown while the
-/// pointer is over the card, like its hover backdrop.
+/// Top-right × on a video card; same as the menu's Hide on this device. Shown
+/// while the pointer is over the card, like its hover backdrop.
 fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let v = v.clone();
@@ -390,6 +390,7 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
         .hover(move |s| s.bg(p.hover))
         .invisible()
         .group_hover("card", |s| s.visible())
+        .tooltip(move |window, cx| Tooltip::new(t("Hide on this device")).build(window, cx))
         .child(icon("x").size_3p5().text_color(white()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {

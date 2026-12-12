@@ -4452,6 +4452,7 @@ impl AppView {
                                 .text_color(rgb(0x3ea6ff))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
+                                .hover(|s| s.underline())
                                 .child(label)
                                 .on_click(move |_, window, cx| {
                                     f(window, cx);
@@ -4467,6 +4468,7 @@ impl AppView {
                             .text_color(rgb(0x3ea6ff))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
+                            .hover(|s| s.underline())
                             .child(label)
                             .on_click(move |_, window, cx| {
                                 f(window, cx);
