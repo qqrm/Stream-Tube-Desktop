@@ -188,6 +188,8 @@ pub struct Toast {
     pub action: Option<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
     /// further buttons after `action`
     pub extra: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
+    /// how long this toast stays, for the countdown next to its action
+    pub life: std::time::Duration,
 }
 
 #[derive(Default)]
@@ -224,18 +226,89 @@ pub fn toast_with_action(
     toast_with_actions(cx, text, action.into_iter().collect());
 }
 
-pub fn toast_with_actions(cx: &mut App, text: impl Into<SharedString>, mut actions: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>) {
+pub fn toast_with_actions(cx: &mut App, text: impl Into<SharedString>, actions: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>) {
+    toast_with_actions_for(cx, text, actions, std::time::Duration::from_secs(4));
+}
+
+/// A ring that empties over a toast's life, so its Undo reads as temporary.
+pub fn undo_countdown(id: u64, life: std::time::Duration, color: Hsla) -> impl IntoElement {
+    const STEPS: usize = 48;
+    div()
+        .flex_none()
+        .size(spx(14.))
+        .with_animation(
+            SharedString::from(format!("toast-countdown-{id}")),
+            Animation::new(life).with_max_fps(10.),
+            move |d, t| {
+                d.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            let w = f32::from(bounds.size.width);
+                            let h = f32::from(bounds.size.height);
+                            if w <= 1.0 || h <= 1.0 {
+                                return;
+                            }
+                            let (cx0, cy0) = (f32::from(bounds.origin.x) + w / 2.0, f32::from(bounds.origin.y) + h / 2.0);
+                            let r = (w.min(h) - 2.0) / 2.0;
+                            let start = -std::f32::consts::FRAC_PI_2;
+                            let mut track = PathBuilder::stroke(spx(1.5));
+                            for i in 0..=STEPS {
+                                let a = start + std::f32::consts::TAU * (i as f32 / STEPS as f32);
+                                let pt = point(px(cx0 + r * a.cos()), px(cy0 + r * a.sin()));
+                                if i == 0 {
+                                    track.move_to(pt);
+                                } else {
+                                    track.line_to(pt);
+                                }
+                            }
+                            let left = 1.0 - t;
+                            let n = ((STEPS as f32) * left).round() as usize;
+                            let mut ring = PathBuilder::stroke(spx(1.5));
+                            for i in 0..=n {
+                                let a = start + std::f32::consts::TAU * left * (i as f32 / n.max(1) as f32);
+                                let pt = point(px(cx0 + r * a.cos()), px(cy0 + r * a.sin()));
+                                if i == 0 {
+                                    ring.move_to(pt);
+                                } else {
+                                    ring.line_to(pt);
+                                }
+                            }
+                            if let Ok(path) = track.build() {
+                                window.paint_path(path, color.opacity(0.25));
+                            }
+                            if n > 0 {
+                                if let Ok(path) = ring.build() {
+                                    window.paint_path(path, color);
+                                }
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+            },
+        )
+}
+
+/// Like `toast_with_actions`, with its own lifetime: a longer one keeps an Undo
+/// reachable for as long as the hide it reverses.
+pub fn toast_with_actions_for(
+    cx: &mut App,
+    text: impl Into<SharedString>,
+    mut actions: Vec<(SharedString, Arc<dyn Fn(&mut Window, &mut App)>)>,
+    life: std::time::Duration,
+) {
     let action = if actions.is_empty() { None } else { Some(actions.remove(0)) };
     let t = cx.default_global::<Toasts>();
     t.next += 1;
     let id = t.next;
-    t.items.push(Toast { id, text: text.into(), action, extra: actions });
+    t.items.push(Toast { id, text: text.into(), action, extra: actions, life });
     if t.items.len() > 4 {
         t.items.remove(0);
     }
     cx.refresh_windows();
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+        cx.background_executor().timer(life).await;
         let _ = cx.update(|cx| {
             cx.default_global::<Toasts>().items.retain(|x| x.id != id);
             cx.refresh_windows();

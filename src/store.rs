@@ -110,9 +110,9 @@ pub struct Settings {
     pub blocked_keywords: Vec<String>,
     /// (channel_id, name)
     pub blocked_channels: Vec<(String, String)>,
-    /// (video_id, title) hidden via "Not interested"
+    /// (video_id, title) hidden from feeds
     pub hidden_videos: Vec<(String, String)>,
-    /// draw a × on video cards that hides the video, like "Not interested"
+    /// draw a × on video cards that hides the video
     pub hide_button_on_cards: bool,
     // Privacy
     pub history_enabled: bool,

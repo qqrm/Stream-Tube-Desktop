@@ -1184,7 +1184,7 @@ impl SettingsPage {
             )
             .child(card(cx).child(row(
                 "Show hide button on video cards",
-                "A × in the top-right corner hides a video, like \"Not interested\"",
+                "A × in the top-right corner hides a video, with a moment to undo it",
                 switch("hbc", s.hide_button_on_cards, |s, v| s.hide_button_on_cards = v, cx),
                 cx,
             )))
