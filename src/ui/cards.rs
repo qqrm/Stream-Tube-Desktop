@@ -388,12 +388,6 @@ fn can_hide_native(v: &VideoItem) -> bool {
     v.feedback_token.is_some() && crate::api::history::Account::current().is_some()
 }
 
-/// Whether a card should draw its × at all: signed in it needs a real signal,
-/// signed out the local hide is the fallback.
-fn hide_button_available(v: &VideoItem) -> bool {
-    crate::api::history::Account::current().is_none() || can_hide_native(v)
-}
-
 /// youtube.com's "Hide"/"Not interested": removes the card now, then sends the
 /// item's feedback token to the account once the Undo window is over. Undo
 /// cancels the signal before it leaves.
@@ -425,8 +419,9 @@ fn hide_native(v: &VideoItem, cx: &mut App) {
     .detach();
 }
 
-/// Top-right × on a video card; same as the menu's Hide on this device. Shown
-/// while the pointer is over the card, like its hover backdrop.
+/// Top-right × on a video card; same as the menu's Hide on this device. Always
+/// visible: with a feedback token it sends youtube.com's Hide, otherwise it
+/// hides the video locally.
 fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let v = v.clone();
@@ -444,8 +439,6 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
         .cursor_pointer()
         .bg(hsla(0., 0., 0., 0.55))
         .hover(move |s| s.bg(p.hover))
-        .invisible()
-        .group_hover("card", |s| s.visible())
         .tooltip(move |window, cx| Tooltip::new(if native { t("Hide") } else { t("Hide on this device") }).build(window, cx))
         .child(icon("x").size_3p5().text_color(white()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -641,7 +634,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, spx(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards && hide_button_available(v), |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -731,7 +724,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, spx(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards && hide_button_available(v), |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
