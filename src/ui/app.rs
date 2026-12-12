@@ -2791,6 +2791,21 @@ impl AppView {
         v
     }
 
+    fn base_tab_icon(key: Option<&'static str>) -> Option<&'static str> {
+        match key {
+            Some("subscriptions") => Some("tv"),
+            Some("shorts") => Some("zap"),
+            Some("history") => Some("history"),
+            Some("playlists") => Some("list-video"),
+            Some("watch-later") => Some("clock"),
+            Some("favorites") => Some("bookmark"),
+            Some("liked") => Some("thumbs-up"),
+            Some("downloads") => Some("download"),
+            Some("home") => Some("house"),
+            _ => None,
+        }
+    }
+
     fn base_tab_label(key: Option<&'static str>, fallback: String) -> String {
         match key {
             Some("watch-later") => t("Watch Later").to_string(),
@@ -3267,7 +3282,7 @@ impl AppView {
                             .cursor_pointer()
                             .when(active, |d| d.bg(p.chip))
                             .hover(move |s| s.bg(p.hover))
-                            .child(icon(Self::tab_icon(&route)).size_5().text_color(if active { p.accent } else { p.text }))
+                            .child(icon(Self::base_tab_icon(Some(key)).unwrap_or_else(|| Self::tab_icon(&route))).size_5().text_color(if active { p.accent } else { p.text }))
                             .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
@@ -3293,7 +3308,7 @@ impl AppView {
                             .text_color(p.text)
                             .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
                             .hover(move |s| s.bg(p.hover))
-                            .child(div().flex().flex_none().items_center().justify_center().size(spx(24.).max(px(16.))).child(icon(Self::tab_icon(&route)).size_5().text_color(if active { p.accent } else { p.text })))
+                            .child(div().flex().flex_none().items_center().justify_center().size(spx(24.).max(px(16.))).child(icon(Self::base_tab_icon(Some(key)).unwrap_or_else(|| Self::tab_icon(&route))).size_5().text_color(if active { p.accent } else { p.text })))
                             .child(div().flex_1().min_w_0().truncate().child(label))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
@@ -4954,7 +4969,7 @@ impl AppView {
     }
 
     /// Right-click Hide for a topbar control, same hidden-items store as the panel.
-    fn bind_hide_control(el: Stateful<Div>, hide_key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn bind_hide_control(el: Stateful<Div>, hide_key: &'static str, _cx: &mut Context<Self>) -> Stateful<Div> {
         el.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
             let items = vec![MenuItem::new("eye-off", t("Hide"), move |_, cx| {
