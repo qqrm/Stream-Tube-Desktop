@@ -394,6 +394,7 @@ fn set_main_window_on_top(on: bool) {
             fn IsWindowVisible(hwnd: isize) -> i32;
             fn GetWindowLongPtrW(hwnd: isize, idx: i32) -> isize;
             fn GetWindowRect(hwnd: isize, rect: *mut RECT) -> i32;
+            fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
             fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         }
         #[repr(C)]
@@ -415,6 +416,17 @@ fn set_main_window_on_top(on: bool) {
             const WS_EX_TOOLWINDOW: isize = 0x80;
             if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW != 0 {
                 return 1;
+            }
+            // the main window carries "<page> - Stream Tube" as its title;
+            // prefer it outright over the largest-area fallback below
+            let mut title_buf = [0u16; 128];
+            let title_len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
+            if title_len > 0 {
+                let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+                if title.contains("Stream Tube") {
+                    FOUND.store(hwnd, Ordering::SeqCst);
+                    return 0;
+                }
             }
             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
@@ -1312,6 +1324,25 @@ impl AppView {
         .detach();
     }
 
+    /// Window-on-top follows playback on the shown page, owned here at the
+    /// root so per-tab view swaps cannot race the release. Called from the
+    /// player observer (pause/resume), on render (backstop), and whenever
+    /// route or PiP ownership changes.
+    fn sync_on_top(&mut self, cx: &mut Context<Self>) {
+        let playing_on_page = {
+            let pl = player(cx).read(cx);
+            !pl.paused && !pl.eof && pl.video.is_some()
+        };
+        let on_top = store::settings_snapshot().on_top_while_playing
+            && matches!(self.route, Route::Watch { .. } | Route::Shorts(_))
+            && playing_on_page
+            && crate::ui::pip::owner(cx).is_none();
+        if on_top != self.on_top_applied {
+            self.on_top_applied = on_top;
+            set_main_window_on_top(on_top);
+        }
+    }
+
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
         let ended = cx.subscribe(player, |this: &mut Self, player, event: &crate::player::controller::PlayerEvent, cx| {
             if matches!(event, crate::player::controller::PlayerEvent::Ended) {
@@ -1319,6 +1350,10 @@ impl AppView {
             }
         });
         let observed = cx.observe(player, |this: &mut Self, player, cx| {
+            // pause/resume transitions reach the root only through here:
+            // AppView itself is a cached child and is not re-rendered by
+            // player notifies, so window-on-top must sync from the observer
+            this.sync_on_top(cx);
             let has_mini_video = Self::mini_video(player.read(cx)).is_some();
             if has_mini_video != this.had_mini_video {
                 this.had_mini_video = has_mini_video;
@@ -1398,7 +1433,10 @@ impl AppView {
         subs.push(cx.observe_global::<Toasts>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
-        subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|this, cx| {
+            this.sync_on_top(cx);
+            cx.notify();
+        }));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             // persist placement at most twice a second while the user drags/resizes
             if this.last_bounds_save.elapsed() > std::time::Duration::from_millis(500) {
@@ -2280,14 +2318,29 @@ impl AppView {
                 }
             }
         }
+        if paused_after_build {
+            if let Route::Watch { id, .. } = &self.route {
+                let id = id.clone();
+                player(cx).update(cx, |p, _| p.start_paused_for = Some(id));
+            }
+        }
         self.page = match next.page {
             Some(p) if !stale => p,
             _ => build_page(&self.route.clone(), window, cx),
         };
-        // rebuilding a watch page starts playback; a tab that was parked
-        // paused (or unloaded while paused) comes back paused, at its place
+        // Rebuilding a watch page starts playback; a tab parked paused (or
+        // unloaded while paused) must come back paused, at its place. The
+        // intent is consumed by load_current as pause=yes on the loadfile;
+        // if no load followed (the shared player was already on this
+        // video), apply it directly instead of leaving it armed.
         if paused_after_build {
-            player(cx).update(cx, |p, cx| p.set_paused(true, cx));
+            let ent = player(cx);
+            if ent.read(cx).start_paused_for.is_some() {
+                ent.update(cx, |p, cx| {
+                    p.start_paused_for = None;
+                    p.set_paused(true, cx);
+                });
+            }
         }
         if matches!(self.route, Route::Shorts(_)) {
             if let Ok(page) = self.page.clone().downcast::<shorts::ShortsPage>() {
@@ -2365,13 +2418,24 @@ impl AppView {
                 if now.duration_since(tab.last_active) < limit {
                     continue;
                 }
-                // never unload out from under an open comment composer
-                let draft_open = tab.page.as_ref().is_some_and(|page| {
-                    page.clone()
-                        .downcast::<crate::ui::pages::watch::WatchPage>()
-                        .ok()
-                        .is_some_and(|w| w.read(cx).has_comment_draft())
-                });
+                // never unload out from under an open comment composer,
+                // wherever its page sits (current, history or forward)
+                let view_has_draft = |view: &AnyView| {
+                    if let Ok(w) = view.clone().downcast::<crate::ui::pages::watch::WatchPage>() {
+                        if w.read(cx).has_comment_draft() {
+                            return true;
+                        }
+                    }
+                    if let Ok(s) = view.clone().downcast::<shorts::ShortsPage>() {
+                        if s.read(cx).has_comment_draft() {
+                            return true;
+                        }
+                    }
+                    false
+                };
+                let draft_open = tab.page.as_ref().is_some_and(|v| view_has_draft(v))
+                    || tab.history.iter().any(|(_, v)| view_has_draft(v))
+                    || tab.forward.iter().any(|(_, v)| view_has_draft(v));
                 if draft_open {
                     continue;
                 }
@@ -4778,22 +4842,9 @@ impl Render for AppView {
             ui.tab_bar_open = tab_bar_open;
             ui.drawer_open = drawer_open;
         }
-        // Window-on-top follows playback on the shown page, owned here at
-        // the always-rendered root so per-tab view swaps (independent tab
-        // players replace PlayerViews on switch) cannot race the release:
-        // a dying view must not undo the state its replacement just set.
-        let playing_on_page = {
-            let pl = player(cx).read(cx);
-            !pl.paused && !pl.eof && pl.video.is_some()
-        };
-        let on_top = store::settings_snapshot().on_top_while_playing
-            && (is_watch || is_shorts)
-            && playing_on_page
-            && crate::ui::pip::owner(cx).is_none();
-        if on_top != self.on_top_applied {
-            self.on_top_applied = on_top;
-            set_main_window_on_top(on_top);
-        }
+        // backstop sync (the timely path is the player observer, above):
+        // AppView is a cached child and does not re-render on pause alone
+        self.sync_on_top(cx);
         let fullscreen = ui.fullscreen && (is_watch || is_shorts);
         let mut root = div()
             .image_cache(self.images.clone())

@@ -288,9 +288,8 @@ fn solved_cache() -> &'static SolvedCache {
 /// (meriyah, astring) with `require(...)`: an external Node.js has no
 /// node_modules for them (MODULE_NOT_FOUND) and QuickJS has no require
 /// at all, so the shim makes every runtime behave the same. The core's
-/// export shape depends on the environment it detects (a direct
-/// function, or `{ default }` when a require is present), hence the
-/// normalization on return.
+/// bundle exports the solver as `default` in the shapes we run it
+/// through, hence the normalization on return.
 fn solver_program(lib: &str, core: &str, data: &Value) -> Result<String> {
     Ok(format!(
         "{}\nObject.assign(globalThis, lib);\nglobalThis.__jsc = (function (require) {{\n{}\nreturn typeof jsc === \"function\" ? jsc : jsc.default;\n}})(function (id) {{ return globalThis.lib[id]; }});\nconsole.log(JSON.stringify(globalThis.__jsc({})));\n",

@@ -380,7 +380,18 @@ impl ShortsPage {
         cx.notify();
     }
 
+    /// A comment composer is open on this page (the idle-tab sweep must
+    /// not unload the page out from under it).
+    pub(crate) fn has_comment_draft(&self) -> bool {
+        self.comment_draft.is_some()
+    }
+
     fn load_comment_page(&mut self, token: String, append: bool, cx: &mut Context<Self>) {
+        if crate::store::settings_snapshot().hide_comments {
+            self.comments = None;
+            self.replies.clear();
+            return;
+        }
         if self.comments_more {
             return;
         }

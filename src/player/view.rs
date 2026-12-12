@@ -3159,4 +3159,3 @@ mod seekbar_tests {
         assert!(pts.iter().all(|&(x, y)| (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)));
     }
 }
-

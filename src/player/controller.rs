@@ -87,6 +87,9 @@ pub struct Player {
     pub immersive: bool,
     /// when the current expand started (the stretch tween runs from here)
     pub immersive_since: Option<std::time::Instant>,
+    /// video id the next loadfile must start paused for (returning to a
+    /// tab that was parked/unloaded while paused); consumed by load_current
+    pub start_paused_for: Option<String>,
     pub buffering: bool,
     pub seeking: bool,
     cache_time: f64,
@@ -312,6 +315,7 @@ impl Player {
             paused: true,
             immersive: false,
             immersive_since: None,
+            start_paused_for: None,
             buffering: false,
             seeking: false,
             cache_time: 0.0,
@@ -1210,6 +1214,9 @@ impl Player {
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
         self.immersive = false;
         self.immersive_since = None;
+        if self.start_paused_for.as_deref().is_some_and(|id| id != video.id) {
+            self.start_paused_for = None;
+        }
         self.remember_played(&video);
         self.autoplay_next = None;
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
@@ -1545,6 +1552,10 @@ impl Player {
             return;
         };
         let was_paused = self.paused;
+        let start_paused = self.start_paused_for.as_deref() == self.video.as_ref().map(|v| v.id.as_str());
+        if start_paused {
+            self.start_paused_for = None;
+        }
         let mut opts = vec![format!("speed={}", self.speed)];
         if self.recovering_picture {
             opts.push("hwdec=no".into());
@@ -1564,7 +1575,7 @@ impl Player {
         if let Some(t) = start.filter(|t| *t > 0.0) {
             opts.push(format!("start={t}"));
         }
-        if keep_pause && was_paused {
+        if (keep_pause && was_paused) || start_paused {
             opts.push("pause=yes".into());
         } else {
             opts.push("pause=no".into());

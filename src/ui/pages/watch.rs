@@ -128,9 +128,9 @@ impl WatchPage {
                             cx.spawn(async move |this, cx| {
                                 for _ in 0..22 {
                                     cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                                    let alive = this.update(cx, |_, cx| {
+                                    let alive = this.update(cx, |this, cx| {
                                         cx.notify();
-                                        true
+                                        this.player.read(cx).immersive
                                     });
                                     if !matches!(alive, Ok(true)) {
                                         break;
@@ -1369,6 +1369,7 @@ impl WatchPage {
             // not fetched, not kept — but say so, or the empty spot below
             // the description looks like the comments simply never load
             self.comments = None;
+            self.replies.clear();
             self.comments_more_loading = false;
             return div()
                 .py_4()
@@ -2085,7 +2086,11 @@ impl Render for WatchPage {
                 && pl.error.is_none()
                 && pl.video.is_some()
                 && self.comment_draft.is_none()
-                && !self.chat.as_ref().is_some_and(|c| c.input.read(cx).focus_handle(cx).is_focused(window))
+                && !self.chat.as_ref().is_some_and(|c| {
+                    // a visible live-chat panel is part of the page, not the
+                    // video: stretching over it would hide the chat
+                    !c.hidden || c.input.read(cx).focus_handle(cx).is_focused(window)
+                })
         };
         // infinite scroll: comments, then related
         if !immersive && near_bottom(&self.scroll, 600.0) {
@@ -2198,6 +2203,7 @@ impl Render for WatchPage {
             let fh = (f32::from(vp.height)
                 - 56.
                 - if ui.tab_bar_open { crate::ui::app::TAB_BAR_HEIGHT } else { 0. }
+                - if crate::incognito::active() { 30. } else { 0. }
                 - 24.)
             .max(nh);
             let fw = f32::from(vp.width) - 48.;
@@ -2217,7 +2223,12 @@ impl Render for WatchPage {
                 .flex_none()
                 .bg(black())
                 .child(crate::ui::slot::player_slot(cx));
-            return page_scroll("watch-scroll", &self.scroll).child(enter).into_any_element();
+            // No scroll tracking here, deliberately: the handle keeps the
+            // normal page's metrics, so the first frame back (metrics of a
+            // one-viewport page read as "at the bottom") cannot fire a
+            // pagination round on exit. The pre-scroll offset is also
+            // preserved across the immersive episode.
+            return div().size_full().overflow_hidden().bg(black()).child(enter).into_any_element();
         }
         let info = match &self.info {
             Load::Ready(w) => Some(w.clone()),
