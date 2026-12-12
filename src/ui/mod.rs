@@ -34,12 +34,19 @@ pub struct Pal {
     pub chip: Hsla,
     pub chip_active_bg: Hsla,
     pub chip_active_fg: Hsla,
-    pub overlay: Hsla,
+    /// youtube.com's green for the "Members only" label
+    pub members: Hsla,
 }
 
 impl Global for Pal {}
 
 impl Pal {
+    /// A button while it's held down: a step past `hover`, like youtube.com's
+    /// press feedback.
+    pub fn pressed(&self) -> Hsla {
+        if self.dark { rgb(0x4a4a4a).into() } else { rgb(0xd4d4d4).into() }
+    }
+
     pub fn new(dark: bool, accent: u32) -> Self {
         if dark {
             Self {
@@ -57,7 +64,7 @@ impl Pal {
                 chip: rgb(0x272727).into(),
                 chip_active_bg: rgb(0xf1f1f1).into(),
                 chip_active_fg: rgb(0x0f0f0f).into(),
-                overlay: hsla(0., 0., 0., 0.8),
+                members: rgb(0x2ba640).into(),
             }
         } else {
             Self {
@@ -75,7 +82,7 @@ impl Pal {
                 chip: rgb(0xf2f2f2).into(),
                 chip_active_bg: rgb(0x0f0f0f).into(),
                 chip_active_fg: rgb(0xffffff).into(),
-                overlay: hsla(0., 0., 0., 0.8),
+                members: rgb(0x2ba640).into(),
             }
         }
     }
@@ -83,6 +90,14 @@ impl Pal {
 
 pub fn pal(cx: &App) -> Pal {
     *cx.global::<Pal>()
+}
+
+pub fn rem_size_for_scale(scale: f32) -> Pixels {
+    px(16.0 * scale.clamp(crate::store::UI_SCALE_MIN, crate::store::UI_SCALE_MAX))
+}
+
+pub fn ui_rem_size() -> Pixels {
+    rem_size_for_scale(crate::store::settings_snapshot().ui_scale)
 }
 
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
@@ -94,21 +109,26 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     };
     let p = Pal::new(dark, s.accent);
     cx.set_global(p);
+    let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(
         if dark { gpui_kit::component::ThemeMode::Dark } else { gpui_kit::component::ThemeMode::Light },
         window,
         cx,
     );
-    // text cursor, focus rings and selections follow the accent color
-    let t = gpui_kit::component::Theme::global_mut(cx);
-    t.caret = p.accent;
-    t.ring = p.accent;
-    t.selection = p.accent.opacity(0.35);
-    cx.refresh_windows();
+    // text cursor, focus rings and selections follow the accent color; font_size follows
+    // ui_scale so gpui-component's Root::render keeps rem_size steady on cached frames (#337)
+    gpui_kit::component::Theme::update(cx, |t| {
+        t.caret = p.accent;
+        t.ring = p.accent;
+        t.selection = p.accent.opacity(0.35);
+        t.font_size = rem;
+    });
 }
 
 // ───────────────────────── icons ─────────────────────────
 
+/// A Lucide icon. Give it a `text_color`: an svg paints only with its own colour
+/// (it doesn't inherit the parent's), so one without stays invisible.
 pub fn icon(name: &str) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none().size_5()
 }
@@ -240,6 +260,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &str, cx: &App) -> Stateful<D
         .cursor_pointer()
         .text_color(p.text)
         .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed()))
         .child(icon(name).text_color(p.text))
 }
 
@@ -264,6 +285,7 @@ pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.text)
         .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed()))
         .when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_4().text_color(p.text)))
         .when(!label.is_empty(), |d| d.child(label))
 }
@@ -280,7 +302,7 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
-        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)))
+        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())))
         .child(label.into())
 }
 
@@ -334,6 +356,23 @@ pub fn error_state(err: &str, cx: &App) -> Div {
     empty_state("circle-alert", "Something went wrong", &friendly_error(err), cx)
 }
 
+pub fn incognito_state(subtitle: &str, cx: &App) -> Div {
+    div()
+        .size_full()
+        .p_6()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(empty_state("incognito", "You're incognito", crate::i18n::t(subtitle), cx))
+                .child(
+                    pill("incognito-off-page", Some("incognito"), "Turn off Incognito", cx)
+                        .on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx)),
+                ),
+        )
+}
+
 /// One readable line instead of raw HTTP bodies or error chains.
 pub fn friendly_error(err: &str) -> String {
     use crate::i18n::{t, tf};
@@ -383,7 +422,8 @@ pub(crate) fn thumbnail_corner_scale() -> f32 {
 
 /// The interface scale the user picked (1.0 = 100%), clamped to its range.
 pub(crate) fn ui_scale() -> f32 {
-    crate::store::settings_snapshot().ui_scale.clamp(crate::store::UI_SCALE_MIN, crate::store::UI_SCALE_MAX)
+    // the same clamped scale the rem-based helpers get, so both kinds of length agree
+    f32::from(ui_rem_size()) / 16.0
 }
 
 /// A design length in the UI's pixels, scaled by the interface size setting.
@@ -435,10 +475,6 @@ pub fn copy_text_to_clipboard(text: String, cx: &mut App) {
     toast(cx, crate::i18n::t("Copied to clipboard"));
 }
 
-/// Brand colors of the Stream Tube logo.
-pub const BRAND_PINK: u32 = 0xF0307E;
-pub const BRAND_VIOLET: u32 = 0x7A3CF5;
-
 /// The Stream Tube app logo.
 /// The logo, in the current accent colour.
 pub fn logo(size: Pixels) -> Img {
@@ -457,4 +493,20 @@ pub fn wordmark(cx: &App) -> Div {
         .font_weight(FontWeight::BOLD)
         .child(div().text_color(p.text).child("Stream"))
         .child(div().text_color(p.accent).child("Tube"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rem_size_for_scale;
+    use gpui_kit::px;
+
+    #[test]
+    fn rem_size_clamps_and_scales_base_16() {
+        assert_eq!(rem_size_for_scale(0.25), px(8.0));
+        assert_eq!(rem_size_for_scale(0.5), px(8.0));
+        assert_eq!(rem_size_for_scale(0.9), px(14.4));
+        assert_eq!(rem_size_for_scale(1.0), px(16.0));
+        assert_eq!(rem_size_for_scale(1.25), px(20.0));
+        assert_eq!(rem_size_for_scale(2.0), px(24.0));
+    }
 }
