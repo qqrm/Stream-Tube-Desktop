@@ -991,6 +991,9 @@ struct Tab {
     /// left, so coming back resumes it with its queue (one player is shared)
     playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64, bool)>,
     pinned: bool,
+    /// a fixed base (Essentials) tab of the Zen left panel: Subscriptions,
+    /// History, Downloads, ... — created at startup, hideable, not closable
+    base_key: Option<&'static str>,
     player: Option<Entity<Player>>,
     last_active: std::time::Instant,
 }
@@ -999,6 +1002,7 @@ impl Tab {
     fn new(id: u64, route: Route, pinned: bool) -> Self {
         Self {
             id, route, pinned,
+            base_key: None,
             page: None,
             history: Vec::new(),
             forward: Vec::new(),
@@ -1009,8 +1013,9 @@ impl Tab {
     }
 }
 
-/// At most this many tabs; more would only hold pages nobody looks at.
-const MAX_TABS: usize = 12;
+/// At most this many tabs (base tabs included); more would only hold pages
+/// nobody looks at.
+const MAX_TABS: usize = 20;
 const MAX_BACKGROUND_PLAYERS: usize = 2;
 
 #[cfg(all(test, windows))]
@@ -1682,11 +1687,33 @@ impl AppView {
             tabs.push(Tab::new(next_tab_id, r, true));
             next_tab_id += 1;
         }
-        let active_tab = tabs.len();
         let mut first = Tab::new(next_tab_id, start.clone(), false);
         if independent_tab_playback { first.player = Some(p.clone()); }
-        tabs.push(first);
+        let active_id = first.id;
         next_tab_id += 1;
+        tabs.push(first);
+        // Zen essentials: the fixed destinations are real tabs at the front
+        // of the list (restored pinned tabs with the same route are absorbed)
+        if store::settings_snapshot().vertical_tabs {
+            let mut bases: Vec<Tab> = Vec::new();
+            for (key, route) in Self::base_tab_specs() {
+                let tab = if let Some(pos) = tabs.iter().position(|t| Self::same_tab_route(&t.route, &route)) {
+                    let mut t = tabs.remove(pos);
+                    t.base_key = Some(key);
+                    t.pinned = true;
+                    t
+                } else {
+                    let mut t = Tab::new(next_tab_id, route, true);
+                    next_tab_id += 1;
+                    t.base_key = Some(key);
+                    t
+                };
+                bases.push(tab);
+            }
+            bases.extend(tabs);
+            tabs = bases;
+        }
+        let active_tab = tabs.iter().position(|t| t.id == active_id).unwrap_or(0);
         // periodically unload tabs left inactive past the configured limit
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
@@ -2659,6 +2686,7 @@ impl AppView {
         if was_active && closed_is_subs {
             self.go(Route::Subscriptions, window, cx);
         }
+        self.save_pinned_tabs();
         cx.notify();
     }
 
@@ -2710,6 +2738,142 @@ impl AppView {
         }
     }
 
+    fn wl_route() -> Route {
+        if crate::api::auth::signed_in() {
+            Route::Playlist("WL".into())
+        } else {
+            store::playlists()
+                .into_iter()
+                .find(|pl| pl.name == "Watch later")
+                .map(|pl| Route::LocalPlaylist(pl.id))
+                .unwrap_or_else(|| Route::Playlist("WL".into()))
+        }
+    }
+
+    fn favorites_route() -> Option<Route> {
+        store::playlists()
+            .into_iter()
+            .find(|pl| pl.name == "Favorites")
+            .map(|pl| Route::LocalPlaylist(pl.id))
+    }
+
+    /// The fixed base (Essentials) tabs of the Zen left panel, in order.
+    fn base_tab_specs() -> Vec<(&'static str, Route)> {
+        let s = store::settings_snapshot();
+        let hidden = |k: &str| s.hidden_panel_items.iter().any(|x| x == k);
+        let mut v: Vec<(&'static str, Route)> = Vec::new();
+        if !s.hide_subscriptions_section && !hidden("subscriptions") {
+            v.push(("subscriptions", Route::Subscriptions));
+        }
+        if !s.hide_shorts && !hidden("shorts") {
+            v.push(("shorts", Route::Shorts(None)));
+        }
+        if !hidden("history") {
+            v.push(("history", Route::History));
+        }
+        if !hidden("playlists") {
+            v.push(("playlists", Route::Library));
+        }
+        if !hidden("watch-later") {
+            v.push(("watch-later", Self::wl_route()));
+        }
+        if !hidden("favorites") {
+            if let Some(r) = Self::favorites_route() {
+                v.push(("favorites", r));
+            }
+        }
+        if !hidden("liked") && crate::api::auth::signed_in() {
+            v.push(("liked", Route::Playlist("LL".into())));
+        }
+        if !hidden("downloads") {
+            v.push(("downloads", Route::Downloads));
+        }
+        v
+    }
+
+    fn base_tab_label(key: Option<&'static str>, fallback: String) -> String {
+        match key {
+            Some("watch-later") => t("Watch Later").to_string(),
+            Some("favorites") => t("Favorites").to_string(),
+            Some("liked") => t("Liked videos").to_string(),
+            _ => fallback,
+        }
+    }
+
+    pub fn restore_base_tab(&mut self, key: &str, cx: &mut Context<Self>) {
+        let route = match key {
+            "subscriptions" => Route::Subscriptions,
+            "shorts" => Route::Shorts(None),
+            "history" => Route::History,
+            "playlists" => Route::Library,
+            "watch-later" => Self::wl_route(),
+            "favorites" => match Self::favorites_route() {
+                Some(r) => r,
+                None => return,
+            },
+            "liked" => Route::Playlist("LL".into()),
+            "downloads" => Route::Downloads,
+            "home" => Route::Home,
+            _ => return,
+        };
+        let static_key: &'static str = match key {
+            "subscriptions" => "subscriptions",
+            "shorts" => "shorts",
+            "history" => "history",
+            "playlists" => "playlists",
+            "watch-later" => "watch-later",
+            "favorites" => "favorites",
+            "liked" => "liked",
+            "downloads" => "downloads",
+            "home" => "home",
+            _ => return,
+        };
+        let vertical = store::settings_snapshot().vertical_tabs;
+        if let Some(t) = self.tabs.iter_mut().find(|t| Self::same_tab_route(&t.route, &route)) {
+            if vertical {
+                t.base_key = Some(static_key);
+                t.pinned = true;
+                self.save_pinned_tabs();
+            }
+            cx.notify();
+            return;
+        }
+        if !vertical {
+            return;
+        }
+        let mut tab = Tab::new(self.next_tab_id, route, true);
+        self.next_tab_id += 1;
+        tab.base_key = Some(static_key);
+        let at = self.tabs.iter().position(|t| t.base_key.is_none()).unwrap_or(self.tabs.len());
+        self.tabs.insert(at, tab);
+        self.save_pinned_tabs();
+        cx.notify();
+    }
+
+    fn hide_base_tab_at_key(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.iter().position(|t| t.base_key == Some(key)) else {
+            return;
+        };
+        if self.tabs.len() < 2 {
+            return;
+        }
+        if index == self.active_tab {
+            let to = if index + 1 < self.tabs.len() { index + 1 } else { index - 1 };
+            self.switch_tab(to, window, cx);
+        }
+        self.tabs.remove(index);
+        if index < self.active_tab {
+            self.active_tab -= 1;
+        }
+        store::update_settings(|s| {
+            if !s.hidden_panel_items.iter().any(|k| k == key) {
+                s.hidden_panel_items.push(key.to_string());
+            }
+        });
+        self.save_pinned_tabs();
+        cx.notify();
+    }
+
     fn save_pinned_tabs(&self) {
         let pinned: Vec<Route> = self
             .tabs
@@ -2722,6 +2886,9 @@ impl AppView {
     }
 
     fn toggle_pin_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.tabs.get(index).is_some_and(|t| t.base_key.is_some()) {
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.pinned = !tab.pinned;
             self.save_pinned_tabs();
@@ -2892,6 +3059,7 @@ impl AppView {
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
+            let label = Self::base_tab_label(self.tabs[i].base_key, label);
             strip = strip.child(
                 div()
                     .id(("tab", id))
@@ -3057,12 +3225,20 @@ impl AppView {
             }
         }
         let mut col = div().flex().flex_col().gap_1();
+        let mut base_divider_done = false;
         for i in 0..self.tabs.len() {
             let active = i == self.active_tab;
             let pinned = self.tabs[i].pinned;
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
+            let label = Self::base_tab_label(self.tabs[i].base_key, label);
+            if !base_divider_done && self.tabs[i].base_key.is_none() {
+                base_divider_done = true;
+                if self.tabs.iter().any(|t| t.base_key.is_some()) {
+                    col = col.child(div().mx_1().my_1().h(px(1.)).bg(p.border));
+                }
+            }
             if compact {
                 col = col.child(
                     div()
@@ -3121,30 +3297,39 @@ impl AppView {
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            let can_close = this.tabs.len() > 1;
-                            let mut items = vec![MenuItem::new(
-                                "pin",
-                                t(if pinned { "Unpin tab" } else { "Pin tab" }),
-                                move |_, cx| {
+                            let base_key = this.tabs[i].base_key;
+                            let mut items: Vec<MenuItem> = Vec::new();
+                            if let Some(key) = base_key {
+                                items.push(MenuItem::new("eye-off", t("Hide"), move |window, cx| {
                                     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-                                        app.update(cx, |a, cx| {
-                                            if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
-                                                a.toggle_pin_tab(idx, cx);
-                                            }
-                                        });
-                                    }
-                                },
-                            )];
-                            if can_close {
-                                items.push(MenuItem::new("x", t("Close tab"), move |window, cx| {
-                                    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-                                        app.update(cx, |a, cx| {
-                                            if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
-                                                a.close_tab(idx, true, window, cx);
-                                            }
-                                        });
+                                        app.update(cx, |a, cx| a.hide_base_tab_at_key(key, window, cx));
                                     }
                                 }));
+                            } else {
+                                items.push(MenuItem::new(
+                                    "pin",
+                                    t(if pinned { "Unpin tab" } else { "Pin tab" }),
+                                    move |_, cx| {
+                                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                            app.update(cx, |a, cx| {
+                                                if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
+                                                    a.toggle_pin_tab(idx, cx);
+                                                }
+                                            });
+                                        }
+                                    },
+                                ));
+                                if this.tabs.len() > 1 {
+                                    items.push(MenuItem::new("x", t("Close tab"), move |window, cx| {
+                                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                                            app.update(cx, |a, cx| {
+                                                if let Some(idx) = a.tabs.iter().position(|t| t.id == id) {
+                                                    a.close_tab(idx, true, window, cx);
+                                                }
+                                            });
+                                        }
+                                    }));
+                                }
                             }
                             open_menu(ev.position, items, window, cx);
                         }),
@@ -3191,7 +3376,11 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                        this.close_tab(i, true, window, cx);
+                                        if let Some(key) = this.tabs[i].base_key {
+                                            this.hide_base_tab_at_key(key, window, cx);
+                                        } else {
+                                            this.close_tab(i, true, window, cx);
+                                        }
                                     }
                                 })),
                         )
@@ -3221,66 +3410,18 @@ impl AppView {
         col.into_any_element()
     }
 
-    /// The single left panel (Zen mode): fixed main destinations on top
-    /// (Subscriptions pinned, Shorts; no Home), the library block below
-    /// (History, Playlists, Watch Later, Favorites, Liked, Downloads),
-    /// the scrollable open-tab list underneath, and new-tab / Settings /
-    /// mini-player at the bottom. Collapsed is an icon rail of the same.
+    /// The single left panel (Zen mode): the scrollable tab list (fixed
+    /// base/Essentials tabs first, then open document tabs), new-tab /
+    /// Settings row, and mini-player at the bottom. Collapsed is an icon
+    /// rail of the same list.
     fn render_left_panel(&mut self, force_expanded: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
-        let route = self.route.clone();
         let s = store::settings_snapshot();
         let ui = *cx.global::<UiState>();
         let expanded = force_expanded || ui.sidebar_open || (s.sidebar_hover && ui.sidebar_hover);
         let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         let m = move |v: f32| px(v * scale);
-        let incognito = crate::incognito::active();
-        let account = !incognito && self.yt_playlist_session.is_some();
-        let fav_account = self
-            .yt_playlists
-            .as_deref()
-            .and_then(account_favorites)
-            .map(|f| Route::Playlist(f.id.clone()));
-        let local_playlists = if incognito { Vec::new() } else { self.sidebar_data().playlists };
-        let wl_target = if account {
-            Route::Playlist("WL".into())
-        } else {
-            local_playlists
-                .iter()
-                .find(|pl| pl.name == "Watch later")
-                .map(|pl| Route::LocalPlaylist(pl.id))
-                .unwrap_or_else(|| Route::Playlist("WL".into()))
-        };
-        let fav_target = fav_account
-            .or_else(|| local_playlists.iter().find(|pl| pl.name == "Favorites").map(|pl| Route::LocalPlaylist(pl.id)));
         if !expanded {
-            // compact rail of the same panel
-            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, hide_key: Option<&'static str>, cx: &mut Context<Self>| {
-                if hide_key.is_some_and(Self::panel_item_hidden) {
-                    return div().id(id);
-                }
-                Self::bind_sidebar_nav(
-                    div()
-                        .id(id)
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1p5()
-                        .py_3p5()
-                        .w_full()
-                        .px_1()
-                        .rounded_xl()
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(p.chip))
-                        .hover(move |s| s.bg(p.hover))
-                        .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
-                        .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label)),
-                    r,
-                    None,
-                    hide_key,
-                    cx,
-                )
-            };
             let rail_col = div()
                 .id("left-panel-rail")
                 .flex()
@@ -3294,19 +3435,6 @@ impl AppView {
                 .bg(p.bg)
                 .border_r_1()
                 .border_color(p.border)
-                .when(!s.hide_subscriptions_section, |d| d.child(rail("lp-r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, Some("subscriptions"), cx)))
-                .when(!s.hide_shorts, |d| d.child(rail("lp-r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), Some("shorts"), cx)))
-                .child(div().mx_2().my_2().h(px(1.)).bg(p.border))
-                .child(rail("lp-r-hist", "history", "History", Route::History, route == Route::History, Some("history"), cx))
-                .child(rail("lp-r-pl", "list-video", "Playlists", Route::Library, route == Route::Library, Some("playlists"), cx))
-                .child(rail("lp-r-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, Some("watch-later"), cx))
-                .when(fav_target.is_some(), |d| {
-                    let fr = fav_target.clone().unwrap();
-                    d.child(rail("lp-r-fav", "bookmark", "Favorites", fr.clone(), route == fr, Some("favorites"), cx))
-                })
-                .when(account, |d| d.child(rail("lp-r-liked", "thumbs-up", "Liked", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), Some("liked"), cx)))
-                .child(rail("lp-r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, Some("downloads"), cx))
-                .child(div().mx_2().my_2().h(px(1.)).bg(p.border))
                 .child(
                     div()
                         .id("left-panel-tabs-rail")
@@ -3341,35 +3469,6 @@ impl AppView {
             }
             return rail_col.into_any_element();
         }
-        // one row: icon (or avatar) + label, YouTube-like density
-        let row = |id: SharedString, lead: AnyElement, label: String, active: bool| {
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_5()
-                .px_3()
-                .h(spx(38.).max(px(26.)))
-                .rounded_lg()
-                .cursor_pointer()
-                .text_sm()
-                .text_color(p.text)
-                .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
-                .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(spx(24.).max(px(16.))).child(lead))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-        };
-        let ic = |name: &str, active: bool| -> AnyElement {
-            icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
-        };
-        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, hide_key: Option<&'static str>, cx: &mut Context<Self>| {
-            if hide_key.is_some_and(Self::panel_item_hidden) {
-                return div().id(id);
-            }
-            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, hide_key, cx)
-        };
-        let sep = || div().flex_none().mx_3().my_2().h(px(1.)).bg(p.border);
         let mut col = div()
             .id("left-panel")
             .flex()
@@ -3383,28 +3482,7 @@ impl AppView {
             .bg(p.bg)
             .border_r_1()
             .border_color(p.border);
-        if !s.hide_subscriptions_section && !Self::panel_item_hidden("subscriptions") {
-            col = col.child(Self::bind_sidebar_nav(
-                row("lp-subs".into(), ic("tv", route == Route::Subscriptions), t("Subscriptions").to_string(), route == Route::Subscriptions),
-                Route::Subscriptions,
-                None,
-                Some("subscriptions"),
-                cx,
-            ));
-        }
         col = col
-            .when(!s.hide_shorts, |d| d.child(entry("lp-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), Some("shorts"), cx)))
-            .child(sep())
-            .child(entry("lp-hist", "history", "History", Route::History, route == Route::History, Some("history"), cx))
-            .child(entry("lp-pl", "list-video", "Playlists", Route::Library, route == Route::Library, Some("playlists"), cx))
-            .child(entry("lp-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, Some("watch-later"), cx))
-            .when(fav_target.is_some(), |d| {
-                let fr = fav_target.clone().unwrap();
-                d.child(entry("lp-fav", "bookmark", "Favorites", fr.clone(), route == fr, Some("favorites"), cx))
-            })
-            .when(account, |d| d.child(entry("lp-liked", "thumbs-up", "Liked videos", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), Some("liked"), cx)))
-            .child(entry("lp-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, Some("downloads"), cx))
-            .child(sep())
             .child(
                 div()
                     .id("left-panel-tabs")

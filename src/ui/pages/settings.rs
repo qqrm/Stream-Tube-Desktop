@@ -803,7 +803,11 @@ impl SettingsPage {
                     _ => "Item",
                 };
                 row(label, "", pill(format!("unhide-{key}"), Some("eye"), "Show", cx).on_click(move |_, _, cx| {
+                    let key2 = key.clone();
                     store::update_settings(|s| s.hidden_panel_items.retain(|k| k != &key));
+                    if let Some(app) = cx.try_global::<crate::ui::app::AppHandle>().and_then(|h| h.0.upgrade()) {
+                        app.update(cx, |a, cx| a.restore_base_tab(&key2, cx));
+                    }
                 }), cx)
             }).collect::<Vec<_>>())
             .child(row(

@@ -374,6 +374,44 @@ impl PlayerView {
             }
             cx.notify();
         });
+        // Idle watchdog: poke()'s one-shot timer only runs after pointer
+        // activity on this view, so a video opened and then left completely
+        // alone (no mouse move over the player ever) would never enter
+        // immersive even though the pointer is parked over the video.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let alive = this.update(cx, |v, cx| {
+                if v.mini || v.pip || v.immersive_shown || !v.hovering || v.menu.is_some() || v.drag_seek.is_some() {
+                    return;
+                }
+                if Instant::now() < v.show_until {
+                    return;
+                }
+                let s = store::settings_snapshot();
+                let ui = *cx.global::<crate::ui::app::UiState>();
+                if !s.idle_expand || ui.fullscreen || ui.windowed || ui.shorts {
+                    return;
+                }
+                let pl = v.player.read(cx);
+                if pl.paused || pl.eof || pl.audio_only || pl.error.is_some() || pl.init_error.is_some() || pl.video.is_none() {
+                    return;
+                }
+                v.immersive_shown = true;
+                cx.hide_cursor_until_mouse_moves();
+                v.player.update(cx, |p, cx| {
+                    if !p.immersive {
+                        p.immersive = true;
+                        p.immersive_since = Some(Instant::now());
+                        cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
+                    }
+                });
+                cx.notify();
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
         Self {
             stats_tick: None,
             player,
