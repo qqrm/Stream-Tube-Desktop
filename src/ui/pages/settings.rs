@@ -74,6 +74,7 @@ impl SettingsPage {
             ("captions_lang", s.captions_lang.clone(), "en", |s, v| s.captions_lang = v),
             ("sb_min", format!("{}", s.sb_min_duration), "0", |s, v| s.sb_min_duration = v.parse().unwrap_or(0.0)),
             ("sb_user_id", s.sb_user_id.clone(), "Paste your private user ID", |s, v| s.sb_user_id = v),
+            ("update_repo", s.update_repo.clone(), "owner/repo (empty: this build's repository)", |s, v| s.update_repo = v),
         ];
         let mut inputs = Vec::new();
         let mut subs = Vec::new();
@@ -1416,9 +1417,10 @@ impl SettingsPage {
                 row("Updates", &text, btn, cx)
             })
             .child(row("Check for updates at startup", "", switch("upd-auto", s.check_updates, |s, v| s.check_updates = v, cx), cx))
+            .child(row("Update repository", "GitHub owner/repo to check for releases; empty uses this build's repository", text_field(&self.input("update_repo"), 320., cx), cx))
             .child(row("Delete downloaded installer after update", "Frees disk space once the update finishes installing", switch("upd-del", s.delete_installer_after_update, |s, v| s.delete_installer_after_update = v, cx), cx))
             .child(row("Releases", "Changelog and downloads on GitHub", pill("upd-page", Some("external-link"), "Open", cx).on_click(|_, _, _| {
-                let _ = open::that(crate::updater::RELEASES_PAGE);
+                let _ = open::that(crate::updater::releases_page());
             }), cx))
 
     }

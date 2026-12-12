@@ -119,6 +119,8 @@ pub struct Settings {
     pub search_history_enabled: bool,
     /// look for a new version on GitHub at startup
     pub check_updates: bool,
+    /// GitHub `owner/repo` to check releases in; empty uses the repository the build was made for
+    pub update_repo: String,
     // Subscriptions
     pub feed_source: String,
     pub feed_include_shorts: bool,
@@ -291,6 +293,7 @@ impl Default for Settings {
             history_enabled: true,
             search_history_enabled: true,
             check_updates: true,
+            update_repo: String::new(),
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,

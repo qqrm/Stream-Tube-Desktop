@@ -8,12 +8,58 @@ use anyhow::{Context as _, Result, anyhow};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const REPO: &str = "Avaneesh-Inamdar/Stream-Tube-Desktop";
-/// Where release files may come from. The project is moving to the StreamTubeProject
-/// organization; once it has, GitHub serves the files from there, so versions from
-/// before the move have to accept both places to keep updating.
-const RELEASE_REPOS: [&str; 2] = [REPO, "StreamTubeProject/Stream-Tube-Desktop"];
-pub const RELEASES_PAGE: &str = "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases";
+/// The upstream repository; the official project's releases live here.
+pub const OFFICIAL_REPO: &str = "Avaneesh-Inamdar/Stream-Tube-Desktop";
+/// The organization the project is moving to. While the official repository is
+/// the update source, release files may be served from either place.
+const OFFICIAL_RELEASE_REPOS: [&str; 2] = [OFFICIAL_REPO, "StreamTubeProject/Stream-Tube-Desktop"];
+
+/// `owner/name` of the GitHub repository updates come from.
+///
+/// The `update_repo` setting wins. Without it a build uses the repository it
+/// was built for: `STREAMTUBE_UPDATE_REPO` if set, else the GitHub Actions
+/// repository (`GITHUB_REPOSITORY`), else the official one. A fork's release
+/// build therefore checks the fork's own releases.
+pub fn repo() -> String {
+    resolve_repo(&store::settings_snapshot().update_repo, built_repo())
+}
+
+/// The runtime setting wins when it is a valid slug; otherwise the build's repository.
+fn resolve_repo(configured: &str, built: &str) -> String {
+    let configured = configured.trim();
+    if is_repo_slug(configured) {
+        configured.to_owned()
+    } else {
+        built.to_owned()
+    }
+}
+
+fn built_repo() -> &'static str {
+    let valid = |v: Option<&'static str>| v.filter(|v| is_repo_slug(v));
+    valid(option_env!("STREAMTUBE_UPDATE_REPO"))
+        .or_else(|| valid(option_env!("GITHUB_REPOSITORY")))
+        .unwrap_or(OFFICIAL_REPO)
+}
+
+pub fn releases_page() -> String {
+    format!("https://github.com/{}/releases", repo())
+}
+
+/// A GitHub `owner/name` slug: exactly one slash and only allowed characters.
+pub fn is_repo_slug(s: &str) -> bool {
+    let mut parts = s.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 100
+            && p != "."
+            && p != ".."
+            && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    ok(owner) && ok(name)
+}
 
 #[derive(Clone, Debug)]
 pub struct Release {
@@ -85,7 +131,17 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
     parse_version(tag) > parse_version(current)
 }
 
-fn pick_asset(assets: &[Value]) -> Option<Asset> {
+fn pick_asset(assets: &[Value], repo: &str) -> Option<Asset> {
+    // The official project is moving organizations, so while it is the update
+    // source, files from both of its names are accepted. Any other repository
+    // (a fork) may only serve its own release files. GitHub owner/repo names
+    // are case-insensitive, while download URLs carry the canonical case, so
+    // the comparison is case-insensitive too.
+    let trusted: Vec<String> = if OFFICIAL_RELEASE_REPOS.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
+        OFFICIAL_RELEASE_REPOS.iter().map(|r| r.to_ascii_lowercase()).collect()
+    } else {
+        vec![repo.to_ascii_lowercase()]
+    };
     let want = |name: &str| {
         let n = name.to_ascii_lowercase();
         if cfg!(windows) {
@@ -102,7 +158,8 @@ fn pick_asset(assets: &[Value]) -> Option<Asset> {
         let url = a.get("browser_download_url")?.as_str()?;
         // only files of this project's releases, saved under a plain file name
         let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with('.');
-        let ours = RELEASE_REPOS.iter().any(|repo| url.starts_with(&format!("https://github.com/{repo}/releases/download/")));
+        let url_lower = url.to_ascii_lowercase();
+        let ours = trusted.iter().any(|repo| url_lower.starts_with(&format!("https://github.com/{repo}/releases/download/")));
         if !plain || !ours {
             return None;
         }
@@ -135,7 +192,8 @@ pub(crate) fn file_sha256(path: &std::path::Path) -> Result<String> {
 
 /// The newest published release, if it is newer than this build.
 pub fn check() -> Result<Option<Release>> {
-    let v = http::get_json(&format!("https://api.github.com/repos/{REPO}/releases?per_page=15"))?;
+    let repo = repo();
+    let v = http::get_json(&format!("https://api.github.com/repos/{repo}/releases?per_page=15"))?;
     let list = v.as_array().ok_or_else(|| anyhow!("unexpected reply from GitHub"))?;
     let newest = list
         .iter()
@@ -153,7 +211,7 @@ pub fn check() -> Result<Option<Release>> {
         notes: s("body"),
         page: s("html_url"),
         prerelease: r.get("prerelease").and_then(Value::as_bool).unwrap_or(false),
-        asset: r.get("assets").and_then(Value::as_array).and_then(|a| pick_asset(a)),
+        asset: r.get("assets").and_then(Value::as_array).and_then(|a| pick_asset(a, &repo)),
     }))
 }
 
@@ -335,7 +393,7 @@ fn run_installer(path: &std::path::Path, rel: Release, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{installer_command, is_newer, pick_asset};
+    use super::{OFFICIAL_REPO, installer_command, is_newer, is_repo_slug, pick_asset, resolve_repo};
 
     #[test]
     fn portable_update_targets_the_running_copy() {
@@ -371,14 +429,62 @@ mod tests {
             serde_json::json!({ "name": name, "browser_download_url": url, "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) })
         };
         let good = format!("StreamTube-1.0.0-{ext}");
-        let ok = pick_asset(&[asset(&good, &format!("https://github.com/{}/releases/download/v1.0.0/{good}", super::REPO))]).unwrap();
+        let ok = pick_asset(&[asset(&good, &format!("https://github.com/{OFFICIAL_REPO}/releases/download/v1.0.0/{good}"))], OFFICIAL_REPO).unwrap();
         assert_eq!(ok.sha256.as_deref(), Some("ab".repeat(32).as_str()));
         // another repository, or a name that is a path
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/someone/else/releases/download/v1.0.0/{good}"))]).is_none());
-        assert!(pick_asset(&[asset(&format!("..\\{good}"), &format!("https://github.com/{}/releases/download/v1.0.0/x", super::REPO))]).is_none());
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/someone/else/releases/download/v1.0.0/{good}"))], OFFICIAL_REPO).is_none());
+        assert!(pick_asset(&[asset(&format!("..\\{good}"), &format!("https://github.com/{OFFICIAL_REPO}/releases/download/v1.0.0/x"))], OFFICIAL_REPO).is_none());
         // the organization the project is moving to, but not names that only start the same
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_some());
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop-fork/releases/download/v1.0.0/{good}"))]).is_none());
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProjectX/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_none());
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))], OFFICIAL_REPO).is_some());
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop-fork/releases/download/v1.0.0/{good}"))], OFFICIAL_REPO).is_none());
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProjectX/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))], OFFICIAL_REPO).is_none());
+        // GitHub owner/repo names are case-insensitive
+        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))], "avaneesh-inamdar/stream-tube-desktop").is_some());
+    }
+
+    #[test]
+    fn a_fork_only_trusts_its_own_releases() {
+        let ext = if cfg!(windows) { "setup.exe" } else { "linux-x86_64.tar.gz" };
+        let good = format!("StreamTube-1.0.0-{ext}");
+        let asset = serde_json::json!({
+            "name": good.clone(),
+            "browser_download_url": format!("https://github.com/qqrm/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"),
+            "size": 5,
+            "digest": format!("sha256:{}", "ab".repeat(32)),
+        });
+        assert!(pick_asset(&[asset.clone()], "qqrm/Stream-Tube-Desktop").is_some());
+        // GitHub names are case-insensitive, the download URL keeps the canonical case
+        assert!(pick_asset(&[asset.clone()], "QQRM/stream-tube-desktop").is_some());
+        // the official repositories are not trusted by a fork build
+        let official = serde_json::json!({
+            "name": good,
+            "browser_download_url": format!("https://github.com/{OFFICIAL_REPO}/releases/download/v1.0.0/{good}"),
+            "size": 5,
+            "digest": format!("sha256:{}", "ab".repeat(32)),
+        });
+        assert!(pick_asset(&[official], "qqrm/Stream-Tube-Desktop").is_none());
+    }
+
+    #[test]
+    fn the_update_repo_setting_wins_over_the_build() {
+        assert_eq!(resolve_repo("", "qqrm/Stream-Tube-Desktop"), "qqrm/Stream-Tube-Desktop");
+        assert_eq!(resolve_repo("  owner/other  ", "qqrm/Stream-Tube-Desktop"), "owner/other");
+        // an invalid setting is ignored, never trusted
+        assert_eq!(resolve_repo("not a repo", "qqrm/Stream-Tube-Desktop"), "qqrm/Stream-Tube-Desktop");
+        assert_eq!(resolve_repo("a/b/c", "qqrm/Stream-Tube-Desktop"), "qqrm/Stream-Tube-Desktop");
+    }
+
+    #[test]
+    fn repo_slugs() {
+        assert!(is_repo_slug("qqrm/Stream-Tube-Desktop"));
+        assert!(is_repo_slug("owner/repo_1.x"));
+        assert!(!is_repo_slug(""));
+        assert!(!is_repo_slug("owner"));
+        assert!(!is_repo_slug("owner/"));
+        assert!(!is_repo_slug("/repo"));
+        assert!(!is_repo_slug("owner/repo/extra"));
+        assert!(!is_repo_slug("own er/repo"));
+        assert!(!is_repo_slug("owner/repo:tag"));
+        assert!(!is_repo_slug("../repo"));
     }
 }
