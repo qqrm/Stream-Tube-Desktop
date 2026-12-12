@@ -455,7 +455,7 @@ fn set_main_window_on_top(on: bool) -> bool {
             const SWP_NOMOVE: u32 = 0x0002;
             const SWP_NOSIZE: u32 = 0x0001;
             const SWP_NOACTIVATE: u32 = 0x0010;
-            unsafe {
+            (unsafe {
                 SetWindowPos(
                     hwnd,
                     if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
@@ -464,9 +464,8 @@ fn set_main_window_on_top(on: bool) -> bool {
                     0,
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-            true
+                )
+            }) != 0
         } else {
             false
         }
@@ -1341,7 +1340,7 @@ impl AppView {
     fn sync_on_top(&mut self, cx: &mut Context<Self>) {
         let playing_on_page = {
             let pl = player(cx).read(cx);
-            !pl.paused && !pl.eof && pl.video.is_some()
+            !pl.paused && !pl.eof && pl.error.is_none() && pl.init_error.is_none() && pl.video.is_some()
         };
         let on_top = store::settings_snapshot().on_top_while_playing
             && matches!(self.route, Route::Watch { .. } | Route::Shorts(_))
@@ -2314,7 +2313,11 @@ impl AppView {
             }
             stale |= matches!(&self.route, Route::Shorts(_)) && playing.is_none();
         }
-        let mut paused_after_build = false;
+        // a rebuilt page (unloaded, or stale) restarts playback via
+        // WatchPage::new -> play; a snapshot taken paused must restore paused
+        let will_rebuild = stale || next.page.is_none();
+        let mut paused_after_build = will_rebuild
+            && matches!((&self.route, &next.playback), (Route::Watch { id, .. }, Some((vid, _, _, _, true))) if id == vid);
         if stale {
             // put back this tab's queue (the watch page keeps a queue its video is in)
             // and carry on where it left off

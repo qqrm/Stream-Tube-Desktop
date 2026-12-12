@@ -124,9 +124,7 @@ impl WatchPage {
                         // only on entry and only for the page actually shown;
                         // a persistent GPUI animation would keep requesting
                         // frames (and full re-renders) indefinitely
-                        if player(cx).read(cx).immersive
-                            && !this.comment_draft.is_some()
-                            && !this.live_chat_shown()
+                        if this.immersive_ticker_wanted(cx)
                             && crate::ui::app::showing_watch_page(&this.id, cx)
                         {
                             cx.spawn(async move |this, cx| {
@@ -134,9 +132,7 @@ impl WatchPage {
                                     cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
                                     let alive = this.update(cx, |this, cx| {
                                         cx.notify();
-                                        this.player.read(cx).immersive
-                                            && !this.comment_draft.is_some()
-                                            && !this.live_chat_shown()
+                                        this.immersive_ticker_wanted(cx)
                                     });
                                     if !matches!(alive, Ok(true)) {
                                         break;
@@ -750,6 +746,25 @@ impl WatchPage {
     pub(crate) fn live_chat_shown(&self) -> bool {
         self.info.ready().is_some_and(|w| w.live_chat.is_some())
             && self.chat.as_ref().is_some_and(|c| !c.hidden)
+    }
+
+    /// Whether the 350ms stretch tween should keep redrawing this page:
+    /// the layout predicate's inputs that don't need a window (chat-input
+    /// focus is render-only; a focused input also means a draft or the
+    /// chat panel is up, which are checked here).
+    fn immersive_ticker_wanted(&self, cx: &mut Context<Self>) -> bool {
+        let pl = self.player.read(cx);
+        pl.immersive
+            && !pl.paused
+            && !pl.eof
+            && !pl.audio_only
+            && pl.error.is_none()
+            && pl.init_error.is_none()
+            && pl.video.is_some()
+            && !store::settings_snapshot().theater_mode
+            && crate::ui::pip::handle(cx).is_none()
+            && !self.comment_draft.is_some()
+            && !self.live_chat_shown()
     }
 
     fn load_replies(&mut self, comment_id: String, token: String, cx: &mut Context<Self>) {
@@ -2137,7 +2152,7 @@ impl Render for WatchPage {
                 pl.paused,
                 pl.eof,
                 pl.audio_only,
-                pl.error.is_some(),
+                pl.error.is_some() || pl.init_error.is_some(),
                 pl.video.is_some(),
                 self.comment_draft.is_some(),
                 self.chat.as_ref().is_some_and(|c| c.input.read(cx).focus_handle(cx).is_focused(window)),
@@ -2253,9 +2268,9 @@ impl Render for WatchPage {
         if immersive {
             let (nw, nh) = (f32::from(primary_w), f32::from(player_h));
             let fh = (f32::from(vp.height)
-                - 56.
-                - if ui.tab_bar_open { crate::ui::app::TAB_BAR_HEIGHT } else { 0. }
-                - if crate::incognito::active() { 30. } else { 0. }
+                - f32::from(spx(56.))
+                - if ui.tab_bar_open { f32::from(spx(crate::ui::app::TAB_BAR_HEIGHT)) } else { 0. }
+                - if crate::incognito::active() { f32::from(spx(30.)) } else { 0. }
                 - 24.)
             .max(nh);
             let fw = f32::from(vp.width) - 48.;

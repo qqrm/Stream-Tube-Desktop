@@ -1372,6 +1372,7 @@ impl Player {
                     }
                     Err(e) => {
                         p.loading = false;
+                        p.start_paused_for = None;
                         p.error = Some(e.to_string());
                     }
                 }
@@ -1432,7 +1433,7 @@ impl Player {
                     Ok(info) if info.is_live && info.hls_url.is_some() => {
                         p.streams = Some(Arc::new(info));
                         p.streams_fetched_at = Some(Instant::now());
-                        p.load_current(resume, false, cx);
+                        p.load_current(resume, true, cx);
                     }
                     _ => {
                         // the broadcast ended: carry on as a finished video
@@ -1468,10 +1469,11 @@ impl Player {
                             p.storyboard = info.storyboard.clone();
                         }
                         p.streams = Some(Arc::new(info));
-                        p.load_current(resume, false, cx);
+                        p.load_current(resume, true, cx);
                     }
                     Err(e) => {
                         p.loading = false;
+                        p.start_paused_for = None;
                         p.error = Some(tf!("Could not play this video: {0}", e));
                     }
                 }
@@ -1494,6 +1496,14 @@ impl Player {
         self.fps = 0.0;
         self.set_playback_ready(false, cx);
         let (Some(mpv), Some(info)) = (self.mpv.clone(), self.streams.clone()) else { return };
+        // Consume the start-paused intent once, here: every failure path
+        // below (no playable stream, loadfile error) must not leak it into
+        // a later load of the same video. Recovery reloads preserve pause
+        // through keep_pause instead.
+        let start_paused = self.start_paused_for.as_deref() == self.video.as_ref().map(|v| v.id.as_str());
+        if start_paused {
+            self.start_paused_for = None;
+        }
         if let Some(("open", started)) = self.playback_timing {
             eprintln!("[player] open to stream selection: {} ms ({})", started.elapsed().as_millis(), info.source);
         }
@@ -1552,10 +1562,6 @@ impl Player {
             return;
         };
         let was_paused = self.paused;
-        let start_paused = self.start_paused_for.as_deref() == self.video.as_ref().map(|v| v.id.as_str());
-        if start_paused {
-            self.start_paused_for = None;
-        }
         let mut opts = vec![format!("speed={}", self.speed)];
         if self.recovering_picture {
             opts.push("hwdec=no".into());
@@ -2222,10 +2228,11 @@ impl Player {
                     Ok(info) => {
                         p.streams = Some(Arc::new(info));
                         p.streams_fetched_at = Some(Instant::now());
-                        p.load_current(resume, false, cx);
+                        p.load_current(resume, true, cx);
                     }
                     Err(e) => {
                         p.loading = false;
+                        p.start_paused_for = None;
                         p.error = Some(tf!("Could not play this video: {0}", e));
                     }
                 }
