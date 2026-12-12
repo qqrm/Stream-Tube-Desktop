@@ -291,9 +291,9 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     items.push(MenuItem::new("eye-off", t("Hide on this device"), move |_, cx| hide_video(&hid, cx)));
     // only when the account can actually carry the signal, so the item never
     // pretends to do what a local hide already does
-    if let Some(token) = v.feedback_token.clone().filter(|_| crate::api::history::Account::current().is_some()) {
+    if can_hide_native(v) {
         let v = v.clone();
-        items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| not_interested(&v, &token, cx)));
+        items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| hide_native(&v, cx)));
     }
     if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
@@ -347,12 +347,27 @@ fn unhide_video(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// youtube.com's "Not interested": sends the item's feedback token to the
-/// account, then hides the video. No Undo: the local card can come back, but
-/// the recommendation signal itself cannot be taken back.
-fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
+/// Whether this item can carry youtube.com's Hide/Not interested signal.
+fn can_hide_native(v: &VideoItem) -> bool {
+    v.feedback_token.is_some() && crate::api::history::Account::current().is_some()
+}
+
+/// Whether a card should draw its × at all: signed in it needs a real signal,
+/// signed out the local hide is the fallback.
+fn hide_button_available(v: &VideoItem) -> bool {
+    crate::api::history::Account::current().is_none() || can_hide_native(v)
+}
+
+/// youtube.com's "Hide"/"Not interested": sends the item's feedback token to
+/// the account, then removes the card locally with an Undo that only restores
+/// the card - the recommendation signal itself cannot be taken back.
+fn hide_native(v: &VideoItem, cx: &mut App) {
+    if !can_hide_native(v) || store::settings_snapshot().hidden_videos.iter().any(|(i, _)| *i == v.id) {
+        return;
+    }
     let Some(account) = crate::api::history::Account::current() else { return };
-    let (token, id, title) = (token.to_string(), v.id.clone(), v.title.clone());
+    let token = v.feedback_token.clone().unwrap_or_default();
+    let (id, title) = (v.id.clone(), v.title.clone());
     cx.spawn(async move |cx| {
         let result = blocking(move || account.feedback(&token)).await;
         let _ = cx.update(|cx| match result {
@@ -362,6 +377,9 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
                         s.hidden_videos.push((id.clone(), title));
                     }
                 });
+                let undo_id = id.clone();
+                let undo: Arc<dyn Fn(&mut Window, &mut App)> = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
+                toast_with_actions_for(cx, t("Video hidden"), vec![(t("Undo").into(), undo)], UNDO_TOAST);
                 cx.refresh_windows();
             }
             Err(_) => toast(cx, t("Something went wrong")),
@@ -375,6 +393,7 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
 fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let v = v.clone();
+    let native = can_hide_native(&v);
     div()
         .id(id)
         .absolute()
@@ -390,12 +409,16 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
         .hover(move |s| s.bg(p.hover))
         .invisible()
         .group_hover("card", |s| s.visible())
-        .tooltip(move |window, cx| Tooltip::new(t("Hide on this device")).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(if native { t("Hide") } else { t("Hide on this device") }).build(window, cx))
         .child(icon("x").size_3p5().text_color(white()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            hide_video(&v, cx);
+            if can_hide_native(&v) {
+                hide_native(&v, cx);
+            } else {
+                hide_video(&v, cx);
+            }
         })
 }
 
@@ -581,7 +604,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards && hide_button_available(v), |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -671,7 +694,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
-        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
+        .when(store::settings_snapshot().hide_button_on_cards && hide_button_available(v), |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
