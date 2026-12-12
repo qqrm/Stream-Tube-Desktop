@@ -184,6 +184,21 @@ fn main() {
                 cx.spawn(async move |cx| {
                     use futures::StreamExt;
                     while let Some(arg) = rx.next().await {
+                        let mut route = ui::app::route_from_link(&arg);
+                        if route.is_none() {
+                            // channel handles (/@name, /c/name, /user/name) are not
+                            // routable locally; resolve them through the API
+                            let url = links::normalize(&arg);
+                            if url.contains("youtube.com/") || url.contains("youtu.be/") {
+                                if let Ok(resolved) = ui::blocking(move || api::innertube::resolve_url(&url)).await {
+                                    route = Some(match resolved {
+                                        api::innertube::ResolvedUrl::Video(id) => ui::app::Route::Watch { id, playlist: None, start: None },
+                                        api::innertube::ResolvedUrl::Channel(id) => ui::app::Route::Channel(id),
+                                        api::innertube::ResolvedUrl::Playlist(id) => ui::app::Route::Playlist(id),
+                                    });
+                                }
+                            }
+                        }
                         let _ = cx.update(|cx| {
                             let pip = ui::pip::handle(cx);
                             let Some(main) = cx.windows().into_iter().find(|w| Some(*w) != pip)
@@ -193,7 +208,7 @@ fn main() {
                             let _ = main.update(cx, |_, window, cx| {
                                 ui::app::restore_window(window);
                                 window.activate_window();
-                                if let Some(route) = ui::app::route_from_link(&arg) {
+                                if let Some(route) = route {
                                     ui::app::navigate(route, window, cx);
                                 }
                             });
