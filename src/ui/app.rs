@@ -68,6 +68,8 @@ pub struct UiState {
     pub panel_overlay: bool,
     /// generation counter cancelling stale auto-hide timers
     pub panel_hide_gen: u64,
+    /// last pointer x over the auto-hide zone (exit direction for the delay)
+    pub panel_last_x: f32,
     /// the whole left panel is hidden (the panel button's show/hide state;
     /// panel_mode in Settings only picks docked vs auto-hide behaviour)
     pub panel_hidden: bool,
@@ -2725,7 +2727,7 @@ impl AppView {
     }
 
     fn set_panel_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
-        let (hide_gen, changed) = {
+        let (hide_gen, changed, last_x) = {
             let ui = cx.global_mut::<UiState>();
             ui.panel_hide_gen = ui.panel_hide_gen.wrapping_add(1);
             let hide_gen = ui.panel_hide_gen;
@@ -2736,7 +2738,7 @@ impl AppView {
             } else {
                 ui.panel_overlay
             };
-            (hide_gen, changed)
+            (hide_gen, changed, ui.panel_last_x)
         };
         if visible {
             if changed {
@@ -2747,11 +2749,16 @@ impl AppView {
         if !changed {
             return;
         }
-        // brief excursions off the panel shouldn't collapse it: only drop
+        // Brief excursions off the panel shouldn't collapse it: only drop
         // the logical presence after a grace period; the spring in the
-        // render then slides it out (and reverses smoothly on re-entry)
+        // render then slides it out (and reverses smoothly on re-entry).
+        // Leaving toward the window's left edge gets a longer grace than
+        // leaving rightward into the page.
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let pw = (232. * scale).max(168.);
+        let delay = if last_x < pw * 0.5 { 420 } else { 350 };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+            cx.background_executor().timer(std::time::Duration::from_millis(delay)).await;
             let _ = this.update(cx, |_, cx| {
                 let ui = cx.global_mut::<UiState>();
                 if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
@@ -3427,19 +3434,22 @@ impl AppView {
             .w(if show_panel { spx(360.) } else { spx(56.) })
             // block hover/clicks from reaching the page under the panel
             .occlude()
+            .on_mouse_move(cx.listener(|_, ev: &MouseMoveEvent, _, cx| {
+                cx.global_mut::<UiState>().panel_last_x = f32::from(ev.position.x);
+            }))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_panel_overlay(*hovered, cx)));
-        if show_panel {
-            let panel = self.render_left_panel(true, cx);
-            zone = zone.child(
-                div()
-                    .id("panel-auto")
-                    .relative()
-                    .left(px(x))
-                    .h_full()
-                    .shadow_2xl()
-                    .child(panel),
-            );
-        }
+        // Keep the panel mounted even when fully slid out (x == -pw, off the
+        // left edge): unmounting it would reset the tab list's scroll to top.
+        let panel = self.render_left_panel(true, cx);
+        zone = zone.child(
+            div()
+                .id("panel-auto")
+                .relative()
+                .left(px(x))
+                .h_full()
+                .when(show_panel, |d| d.shadow_2xl())
+                .child(panel),
+        );
         Some(zone.into_any_element())
     }
 
