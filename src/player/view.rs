@@ -462,6 +462,8 @@ mod seek_zone_tests {
 
     #[::core::prelude::v1::test]
     fn a_press_seeks_on_the_bar_and_in_a_margin_above_it() {
+        // the margins below are design pixels: pin the scale instead of reading the profile
+        let _scale = crate::ui::set_ui_scale_for_test(1.0);
         // the mini player's strip: 3px tall at the bottom of its view
         let bar = Bounds { origin: point(px(10.), px(97.)), size: size(px(200.), px(3.)) };
         // on the strip itself
