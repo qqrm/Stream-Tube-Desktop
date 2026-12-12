@@ -64,10 +64,8 @@ pub struct UiState {
     pub sidebar_hover: bool,
     /// the watch page is in its idle immersive layout (chrome hidden)
     pub idle_immersive: bool,
-    /// the auto-hide left panel overlay is currently slid in
+    /// the auto-hide left panel overlay is logically present (hovered)
     pub panel_overlay: bool,
-    /// the auto-hide overlay is sliding back out
-    pub panel_exiting: bool,
     /// generation counter cancelling stale auto-hide timers
     pub panel_hide_gen: u64,
     /// the whole left panel is hidden (the panel button's show/hide state;
@@ -2734,7 +2732,6 @@ impl AppView {
             let changed = if visible {
                 let was = ui.panel_overlay;
                 ui.panel_overlay = true;
-                ui.panel_exiting = false;
                 !was
             } else {
                 ui.panel_overlay
@@ -2750,23 +2747,15 @@ impl AppView {
         if !changed {
             return;
         }
-        // brief excursions off the panel shouldn't collapse it: wait, then
-        // slide out (the render keeps it mounted while exiting)
+        // brief excursions off the panel shouldn't collapse it: only drop
+        // the logical presence after a grace period; the spring in the
+        // render then slides it out (and reverses smoothly on re-entry)
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
             let _ = this.update(cx, |_, cx| {
                 let ui = cx.global_mut::<UiState>();
                 if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
-                    ui.panel_exiting = true;
-                    cx.notify();
-                }
-            });
-            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
-            let _ = this.update(cx, |_, cx| {
-                let ui = cx.global_mut::<UiState>();
-                if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
                     ui.panel_overlay = false;
-                    ui.panel_exiting = false;
                     cx.notify();
                 }
             });
@@ -3208,7 +3197,10 @@ impl AppView {
             .or_else(|| local_playlists.iter().find(|pl| pl.name == "Favorites").map(|pl| Route::LocalPlaylist(pl.id)));
         if !expanded {
             // compact rail of the same panel
-            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
+            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, hide_key: Option<&'static str>, cx: &mut Context<Self>| {
+                if hide_key.is_some_and(Self::panel_item_hidden) {
+                    return div().id(id);
+                }
                 Self::bind_sidebar_nav(
                     div()
                         .id(id)
@@ -3227,6 +3219,7 @@ impl AppView {
                         .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label)),
                     r,
                     None,
+                    hide_key,
                     cx,
                 )
             };
@@ -3243,18 +3236,18 @@ impl AppView {
                 .bg(p.bg)
                 .border_r_1()
                 .border_color(p.border)
-                .when(!s.hide_subscriptions_section, |d| d.child(rail("lp-r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
-                .when(!s.hide_shorts, |d| d.child(rail("lp-r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+                .when(!s.hide_subscriptions_section, |d| d.child(rail("lp-r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, Some("subscriptions"), cx)))
+                .when(!s.hide_shorts, |d| d.child(rail("lp-r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), Some("shorts"), cx)))
                 .child(div().mx_2().my_2().h(px(1.)).bg(p.border))
-                .child(rail("lp-r-hist", "history", "History", Route::History, route == Route::History, cx))
-                .child(rail("lp-r-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx))
-                .child(rail("lp-r-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, cx))
+                .child(rail("lp-r-hist", "history", "History", Route::History, route == Route::History, Some("history"), cx))
+                .child(rail("lp-r-pl", "list-video", "Playlists", Route::Library, route == Route::Library, Some("playlists"), cx))
+                .child(rail("lp-r-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, Some("watch-later"), cx))
                 .when(fav_target.is_some(), |d| {
                     let fr = fav_target.clone().unwrap();
-                    d.child(rail("lp-r-fav", "bookmark", "Favorites", fr.clone(), route == fr, cx))
+                    d.child(rail("lp-r-fav", "bookmark", "Favorites", fr.clone(), route == fr, Some("favorites"), cx))
                 })
-                .when(account, |d| d.child(rail("lp-r-liked", "thumbs-up", "Liked", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), cx)))
-                .child(rail("lp-r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+                .when(account, |d| d.child(rail("lp-r-liked", "thumbs-up", "Liked", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), Some("liked"), cx)))
+                .child(rail("lp-r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, Some("downloads"), cx))
                 .child(div().mx_2().my_2().h(px(1.)).bg(p.border))
                 .child(
                     div()
@@ -3312,8 +3305,11 @@ impl AppView {
         let ic = |name: &str, active: bool| -> AnyElement {
             icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
         };
-        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
-            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
+        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, hide_key: Option<&'static str>, cx: &mut Context<Self>| {
+            if hide_key.is_some_and(Self::panel_item_hidden) {
+                return div().id(id);
+            }
+            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, hide_key, cx)
         };
         let sep = || div().flex_none().mx_3().my_2().h(px(1.)).bg(p.border);
         let mut col = div()
@@ -3329,27 +3325,27 @@ impl AppView {
             .bg(p.bg)
             .border_r_1()
             .border_color(p.border);
-        if !s.hide_subscriptions_section {
+        if !s.hide_subscriptions_section && !Self::panel_item_hidden("subscriptions") {
             col = col.child(Self::bind_sidebar_nav(
-                row("lp-subs".into(), ic("tv", route == Route::Subscriptions), t("Subscriptions").to_string(), route == Route::Subscriptions)
-                    .child(icon("pin").size_3p5().text_color(p.accent)),
+                row("lp-subs".into(), ic("tv", route == Route::Subscriptions), t("Subscriptions").to_string(), route == Route::Subscriptions),
                 Route::Subscriptions,
                 None,
+                Some("subscriptions"),
                 cx,
             ));
         }
         col = col
-            .when(!s.hide_shorts, |d| d.child(entry("lp-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+            .when(!s.hide_shorts, |d| d.child(entry("lp-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), Some("shorts"), cx)))
             .child(sep())
-            .child(entry("lp-hist", "history", "History", Route::History, route == Route::History, cx))
-            .child(entry("lp-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx))
-            .child(entry("lp-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, cx))
+            .child(entry("lp-hist", "history", "History", Route::History, route == Route::History, Some("history"), cx))
+            .child(entry("lp-pl", "list-video", "Playlists", Route::Library, route == Route::Library, Some("playlists"), cx))
+            .child(entry("lp-wl", "clock", "Watch Later", wl_target.clone(), route == wl_target, Some("watch-later"), cx))
             .when(fav_target.is_some(), |d| {
                 let fr = fav_target.clone().unwrap();
-                d.child(entry("lp-fav", "bookmark", "Favorites", fr.clone(), route == fr, cx))
+                d.child(entry("lp-fav", "bookmark", "Favorites", fr.clone(), route == fr, Some("favorites"), cx))
             })
-            .when(account, |d| d.child(entry("lp-liked", "thumbs-up", "Liked videos", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), cx)))
-            .child(entry("lp-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+            .when(account, |d| d.child(entry("lp-liked", "thumbs-up", "Liked videos", Route::Playlist("LL".into()), route == Route::Playlist("LL".into()), Some("liked"), cx)))
+            .child(entry("lp-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, Some("downloads"), cx))
             .child(sep())
             .child(
                 div()
@@ -3403,38 +3399,45 @@ impl AppView {
 
     /// Auto-hide mode: an invisible strip at the left edge; hovering it (or
     /// the panel it reveals) slides the expanded panel in over the page.
-    fn render_panel_auto_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The slide is a target-driven spring sampled every render (Base
+    /// Motion), so reversing direction mid-flight keeps position and
+    /// velocity instead of restarting a one-shot clock.
+    fn render_panel_auto_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = store::settings_snapshot();
         if !s.vertical_tabs || s.panel_mode != "auto" || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
             return None;
         }
-        let ui = *cx.global::<UiState>();
-        let visible = ui.panel_overlay;
+        let presented = cx.global::<UiState>().panel_overlay;
+        let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let pw = (232. * scale).max(168.);
+        let x = gpui_kit::base::spring(
+            "panel-auto-x",
+            if presented { 0. } else { -pw },
+            gpui_kit::base::Spring::new(std::time::Duration::from_millis(260)).with_epsilon(0.5),
+            window,
+            cx,
+        );
+        let show_panel = presented || x > -pw + 0.5;
         let mut zone = div()
             .id("panel-auto-zone")
             .absolute()
             .left_0()
             .top(spx(44.))
             .bottom_0()
-            .w(if visible { spx(360.) } else { spx(56.) })
+            .w(if show_panel { spx(360.) } else { spx(56.) })
+            // block hover/clicks from reaching the page under the panel
+            .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_panel_overlay(*hovered, cx)));
-        if visible {
+        if show_panel {
             let panel = self.render_left_panel(true, cx);
-            let exiting = ui.panel_exiting;
-            let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
-            let pw = (232. * scale).max(168.);
             zone = zone.child(
                 div()
                     .id("panel-auto")
                     .relative()
+                    .left(px(x))
                     .h_full()
                     .shadow_2xl()
-                    .child(panel)
-                    .with_animation(
-                        if exiting { "panel-auto-out" } else { "panel-auto-in" },
-                        Animation::new(std::time::Duration::from_millis(if exiting { 200 } else { 240 })).with_easing(ease_out_quint()),
-                        move |d, t| d.left(spx(if exiting { -pw * t } else { -pw * (1. - t) })),
-                    ),
+                    .child(panel),
             );
         }
         Some(zone.into_any_element())
@@ -4725,7 +4728,11 @@ impl AppView {
         })
     }
 
-    fn bind_sidebar_nav(el: Stateful<Div>, route: Route, unsub: Option<(String, String)>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn panel_item_hidden(key: &str) -> bool {
+        store::settings_snapshot().hidden_panel_items.iter().any(|k| k == key)
+    }
+
+    fn bind_sidebar_nav(el: Stateful<Div>, route: Route, unsub: Option<(String, String)>, hide_key: Option<&'static str>, cx: &mut Context<Self>) -> Stateful<Div> {
         let menu_route = route.clone();
         el.on_click(Self::open_route_click(route.clone(), cx))
             .on_aux_click(Self::middle_click_new_tab(route, cx))
@@ -4740,6 +4747,16 @@ impl AppView {
                         store::unsubscribe(&cid);
                         crate::ui::cards::sync_subscription(cid.clone(), false, cx);
                         toast(cx, tf!("Unsubscribed from {0}", name));
+                        cx.refresh_windows();
+                    }));
+                }
+                if let Some(key) = hide_key {
+                    items.push(MenuItem::new("eye-off", t("Hide"), move |_, cx| {
+                        store::update_settings(|s| {
+                            if !s.hidden_panel_items.iter().any(|k| k == key) {
+                                s.hidden_panel_items.push(key.to_string());
+                            }
+                        });
                         cx.refresh_windows();
                     }));
                 }
@@ -4764,7 +4781,10 @@ impl AppView {
         let expanded = ui.sidebar_open || hovered;
         if !expanded && !is_watch {
             // compact rail
-            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
+            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, hide_key: Option<&'static str>, cx: &mut Context<Self>| {
+                if hide_key.is_some_and(Self::panel_item_hidden) {
+                    return div().id(id);
+                }
                 Self::bind_sidebar_nav(
                     div()
                         .id(id)
@@ -4783,6 +4803,7 @@ impl AppView {
                         .child(div().w_full().truncate().text_center().text_size(spx(10.)).text_color(p.text).child(label)),
                     r,
                     None,
+                    hide_key,
                     cx,
                 )
             };
@@ -4796,11 +4817,11 @@ impl AppView {
                 .px_1()
                 .pt_1();
             rail_col = rail_col
-                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
-                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .when(!s.hide_subscriptions_section, |d| d.child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
-                .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
-                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
+                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, Some("home"), cx))
+                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), Some("shorts"), cx)))
+                .when(!s.hide_subscriptions_section, |d| d.child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, Some("subscriptions"), cx)))
+                .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, Some("playlists"), cx))
+                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, Some("downloads"), cx));
             if s.sidebar_hover {
                 return div()
                     .id("sidebar-hover-zone")
@@ -4835,8 +4856,11 @@ impl AppView {
         let ic = |name: &str, active: bool| -> AnyElement {
             icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
         };
-        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
-            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
+        let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, hide_key: Option<&'static str>, cx: &mut Context<Self>| {
+            if hide_key.is_some_and(Self::panel_item_hidden) {
+                return div().id(id);
+            }
+            Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, hide_key, cx)
         };
         let heading = |title: &str| {
             div()
@@ -4865,18 +4889,19 @@ impl AppView {
             .pb_4()
             .overflow_y_scroll();
         col = col
-            .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
-            .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-            .when(!s.hide_subscriptions_section, |d| d.child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx)))
+            .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, Some("home"), cx))
+            .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), Some("shorts"), cx)))
+            .when(!s.hide_subscriptions_section, |d| d.child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, Some("subscriptions"), cx)))
             .child(sep())
             .child(Self::bind_sidebar_nav(
                 heading("You").id("s-you").cursor_pointer().rounded_lg().h(spx(38.).max(px(26.))).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
                 Route::Library,
                 None,
+                None,
                 cx,
             ))
-            .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
-            .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
+            .child(entry("s-hist", "history", "History", Route::History, route == Route::History, Some("history"), cx))
+            .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, Some("playlists"), cx));
         let incognito = crate::incognito::active();
         let SidebarData { playlists, subs, .. } = if incognito {
             SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
@@ -4898,15 +4923,16 @@ impl AppView {
                 row(SharedString::from(format!("s-lp-{}", pl.id)), ic(name, active), t(&pl.name).to_string(), active),
                 target,
                 None,
+                None,
                 cx,
             ));
         }
         if account {
             let liked = Route::Playlist("LL".into());
             let active = route == liked;
-            col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked, active, cx));
+            col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked, active, Some("liked"), cx));
         }
-        col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
+        col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, Some("downloads"), cx));
 
         if !s.hide_subscriptions_section && !subs.is_empty() {
             const SHOWN: usize = 7;
@@ -4930,6 +4956,7 @@ impl AppView {
                             .child(t("Manage")),
                         Route::Channels,
                         None,
+                        None,
                         cx,
                     )),
             );
@@ -4941,6 +4968,7 @@ impl AppView {
                     row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), spx(24.), &sub.name, cx), sub.name.clone(), active),
                     Route::Channel(cid.clone()),
                     Some((cid, sub.name.clone())),
+                    None,
                     cx,
                 ));
             }
@@ -4969,13 +4997,14 @@ impl AppView {
                     row(SharedString::from(format!("s-ex-{i}")), ic(icons.get(i).copied().unwrap_or("compass"), active), t(name).to_string(), active),
                     Route::Explore(i),
                     None,
+                    None,
                     cx,
                 ));
             }
         }
         col = col
             .child(sep())
-            .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, cx));
+            .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, None, cx));
         if s.sidebar_hover && !ui.sidebar_open {
             return div()
                 .id("sidebar-hover-zone")
@@ -5906,7 +5935,7 @@ impl Render for AppView {
                 self.mini_geom = clamp_mini(self.mini_geom, vp.width.into(), vp.height.into());
             }
             root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
-            root = root.children(self.render_panel_auto_overlay(cx));
+            root = root.children(self.render_panel_auto_overlay(window, cx));
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(deferred));
         }

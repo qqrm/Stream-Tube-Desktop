@@ -777,6 +777,30 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Hidden panel items",
+                if s.hidden_panel_items.is_empty() { "None hidden. Right-click a panel item and choose Hide to hide it here too" } else { "" },
+                div(),
+                cx,
+            ))
+            .children(s.hidden_panel_items.iter().map(|key| {
+                let key = key.clone();
+                let label = match key.as_str() {
+                    "home" => "Home",
+                    "subscriptions" => "Subscriptions",
+                    "shorts" => "Shorts",
+                    "history" => "History",
+                    "playlists" => "Playlists",
+                    "watch-later" => "Watch Later",
+                    "favorites" => "Favorites",
+                    "liked" => "Liked videos",
+                    "downloads" => "Downloads",
+                    _ => "Item",
+                };
+                row(label, "", pill(format!("unhide-{key}"), Some("eye"), "Show", cx).on_click(move |_, _, cx| {
+                    store::update_settings(|s| s.hidden_panel_items.retain(|k| k != &key));
+                }), cx)
+            }).collect::<Vec<_>>())
+            .child(row(
                 "Expand the sidebar on hover",
                 "The collapsed sidebar opens while the pointer is over it",
                 switch("shover", s.sidebar_hover, |s, v| s.sidebar_hover = v, cx),

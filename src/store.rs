@@ -147,6 +147,8 @@ pub struct Settings {
     pub hide_update_button: bool,
     /// show the topbar downloads button while there are downloads
     pub show_downloads_button: bool,
+    /// panel/sidebar entries hidden by right-click (restored in Settings)
+    pub hidden_panel_items: Vec<String>,
     pub density: String,
     pub thumb_radius: f32,
     pub caption_size: u32,
@@ -326,6 +328,7 @@ impl Default for Settings {
             hide_subscriptions_section: false,
             hide_update_button: false,
             show_downloads_button: true,
+            hidden_panel_items: Vec::new(),
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,
@@ -1808,6 +1811,7 @@ mod settings_tests {
         assert!(!s.hide_subscriptions_section);
         assert!(!s.hide_update_button);
         assert!(s.show_downloads_button);
+        assert!(s.hidden_panel_items.is_empty());
         assert_eq!(s.panel_mode, "open");
     }
 
