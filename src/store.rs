@@ -54,6 +54,16 @@ pub struct Settings {
     pub theater_mode: bool,
     pub theater_full_height: bool,
     pub pip_always_on_top: bool,
+    /// while playing, stretch the video over the whole window once the
+    /// controls have hidden (mouse idle over the player); any pointer
+    /// activity or pause restores the page layout
+    pub idle_expand: bool,
+    /// keep the main window above other windows during playback;
+    /// pausing (or stopping) releases it
+    pub on_top_while_playing: bool,
+    /// unload tabs left inactive for this many minutes (0 = never);
+    /// pinned and playing tabs are kept, returning reloads the page
+    pub inactive_tab_unload_min: u32,
     pub default_quality: u32,
     pub codec_pref: String,
     pub default_speed: f64,
@@ -225,6 +235,9 @@ impl Default for Settings {
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,
+            idle_expand: true,
+            on_top_while_playing: false,
+            inactive_tab_unload_min: 5,
             default_quality: 1080,
             codec_pref: "vp9".into(),
             default_speed: 1.0,
@@ -1733,6 +1746,20 @@ mod settings_tests {
         let restored = settings_from_value(saved);
         assert!(restored.theater_mode);
         assert!(restored.theater_full_height);
+    }
+
+    #[test]
+    fn idle_expand_defaults_on_and_on_top_playing_defaults_off() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(old.idle_expand);
+        assert!(!old.on_top_while_playing);
+        assert_eq!(old.inactive_tab_unload_min, 5);
+
+        let toggled = Settings { idle_expand: false, on_top_while_playing: true, inactive_tab_unload_min: 0, ..old };
+        let restored = settings_from_value(serde_json::to_value(toggled).unwrap());
+        assert!(!restored.idle_expand);
+        assert!(restored.on_top_while_playing);
+        assert_eq!(restored.inactive_tab_unload_min, 0);
     }
 
     #[test]

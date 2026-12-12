@@ -117,7 +117,7 @@ pub(crate) fn shortcut_key(key: &str) -> &str {
 
 #[cfg(test)]
 mod shortcut_tests {
-    use super::shortcut_key;
+    use super::{AppView, Route, shortcut_key};
 
     #[::core::prelude::v1::test]
     fn accepts_russian_shortcut_keys() {
@@ -129,6 +129,20 @@ mod shortcut_tests {
         assert_eq!(shortcut_key("э"), "'");
         assert_eq!(shortcut_key("left"), "left");
         assert_eq!(shortcut_key("m"), "m");
+    }
+
+    #[::core::prelude::v1::test]
+    fn tab_route_identity_ignores_watch_start() {
+        let a = Route::Watch { id: "dQw4w9WgXcQ".into(), playlist: None, start: Some(12.) };
+        let b = Route::Watch { id: "dQw4w9WgXcQ".into(), playlist: None, start: None };
+        let other_playlist = Route::Watch { id: "dQw4w9WgXcQ".into(), playlist: Some("PL1".into()), start: None };
+        let other_video = Route::Watch { id: "aqz-KE-bpKQ".into(), playlist: None, start: None };
+        assert!(AppView::same_tab_route(&a, &b));
+        assert!(!AppView::same_tab_route(&a, &other_playlist));
+        assert!(!AppView::same_tab_route(&a, &other_video));
+        assert!(AppView::same_tab_route(&Route::Home, &Route::Home));
+        assert!(!AppView::same_tab_route(&Route::Home, &Route::Subscriptions));
+        assert!(AppView::same_tab_route(&Route::Channel("UCx".into()), &Route::Channel("UCx".into())));
     }
 }
 
@@ -362,6 +376,106 @@ pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
         ui.fullscreen = !ui.fullscreen;
     }
     cx.refresh_windows();
+}
+
+/// Puts this process's main window above (or back below) other windows.
+/// GPUI has no always-on-top API in this build, so on Windows the window
+/// is found by enumerating our own top-level windows and picking the
+/// largest visible non-tool one (tool windows are popups like PiP, which
+/// is topmost on its own; dialogs are smaller). Other platforms: no-op.
+fn set_main_window_on_top(on: bool) -> bool {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn EnumWindows(cb: Option<unsafe extern "system" fn(isize, isize) -> i32>, lparam: isize) -> i32;
+            fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+            fn IsWindowVisible(hwnd: isize) -> i32;
+            fn GetWindowLongPtrW(hwnd: isize, idx: i32) -> isize;
+            fn GetWindowRect(hwnd: isize, rect: *mut RECT) -> i32;
+            fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
+            fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        }
+        #[repr(C)]
+        struct RECT {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+        static FOUND: AtomicIsize = AtomicIsize::new(0);
+        static FOUND_AREA: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "system" fn find_cb(hwnd: isize, _lparam: isize) -> i32 {
+            let mut pid: u32 = 0;
+            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            if pid != std::process::id() {
+                return 1;
+            }
+            // The main window carries "<page> - Stream Tube" as its title:
+            // prefer it outright (even tray-hidden, where applicable
+            // becomes false rather than restyling some other window)
+            let mut title_buf = [0u16; 128];
+            let title_len = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
+            if title_len > 0 {
+                let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+                if title.contains("Stream Tube") {
+                    if unsafe { IsWindowVisible(hwnd) } != 0 {
+                        FOUND.store(hwnd, Ordering::SeqCst);
+                    }
+                    return 0;
+                }
+            }
+            if unsafe { IsWindowVisible(hwnd) } == 0 {
+                return 1;
+            }
+            const GWL_EXSTYLE: i32 = -20;
+            const WS_EX_TOOLWINDOW: isize = 0x80;
+            if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW != 0 {
+                return 1;
+            }
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+                return 1;
+            }
+            let area = ((r.right - r.left).max(0) as usize).saturating_mul((r.bottom - r.top).max(0) as usize);
+            if area > FOUND_AREA.load(Ordering::SeqCst) {
+                FOUND_AREA.store(area, Ordering::SeqCst);
+                FOUND.store(hwnd, Ordering::SeqCst);
+            }
+            1
+        }
+        FOUND.store(0, Ordering::SeqCst);
+        FOUND_AREA.store(0, Ordering::SeqCst);
+        unsafe { EnumWindows(Some(find_cb), 0) };
+        let hwnd = FOUND.load(Ordering::SeqCst);
+        if hwnd != 0 {
+            const HWND_TOPMOST: isize = -1;
+            const HWND_NOTOPMOST: isize = -2;
+            const SWP_NOMOVE: u32 = 0x0002;
+            const SWP_NOSIZE: u32 = 0x0001;
+            const SWP_NOACTIVATE: u32 = 0x0010;
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            true
+        } else {
+            false
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        false
+    }
 }
 
 pub fn toggle_theater_mode(cx: &mut App) {
@@ -826,7 +940,7 @@ struct Tab {
     forward: Vec<(Route, AnyView)>,
     /// the queue and position of the video this tab was playing when it was
     /// left, so coming back resumes it with its queue (one player is shared)
-    playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)>,
+    playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64, bool)>,
     pinned: bool,
     player: Option<Entity<Player>>,
     last_active: std::time::Instant,
@@ -910,9 +1024,16 @@ mod tab_playback_smoke {
                         crate::ui::pip::open(cx);
                         window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.switch_tab(1, w, cx)))?;
                         anyhow::ensure!(crate::ui::pip::owner(cx).as_ref() == Some(&first), "PiP switched to the active tab");
-                        window.update(cx, |_, w, cx| app.update(cx, |app, cx| {
+                        // reopening an already-open video collapses into its tab
+                        // (first occurrence owns the position) instead of duplicating it
+                        window.update(cx, |_, w, cx| app.update(cx, |app, cx| anyhow::Result::<()>::Ok({
+                            let before = app.tabs.len();
                             app.new_tab(watch("dQw4w9WgXcQ"), true, w, cx);
-                            app.new_tab(watch("9bZkp7q19f0"), true, w, cx);
+                            anyhow::ensure!(app.tabs.len() == before && app.active_tab == 0, "duplicate tab was created or not activated");
+                        })))??;
+                        window.update(cx, |_, w, cx| app.update(cx, |app, cx| {
+                            app.new_tab(watch("aqz-KE-bpKQ"), true, w, cx);
+                            app.new_tab(watch("LXb3EKWsInQ"), true, w, cx);
                         }))?;
                         let engines = tab_players(cx).iter().filter(|p| p.read(cx).has_engine()).count();
                         anyhow::ensure!(engines == 3, "expected three live players, got {engines}");
@@ -1110,6 +1231,8 @@ pub struct AppView {
     dl_panel: bool,
     _subs: Vec<Subscription>,
     had_mini_video: bool,
+    /// last window-on-top state this root view applied (see `render`)
+    on_top_applied: bool,
 }
 
 impl AppView {
@@ -1140,7 +1263,7 @@ impl AppView {
     /// stop it when it is still playing in the mini player (#282).
     fn remember_tab_video(&mut self, video_id: &str, cx: &mut Context<Self>) {
         let pl = player(cx).read(cx);
-        let playback = pl.video.as_ref().filter(|v| v.id == video_id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time));
+        let playback = pl.video.as_ref().filter(|v| v.id == video_id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time, pl.paused));
         self.tabs[self.active_tab].playback = playback;
     }
 
@@ -1211,6 +1334,27 @@ impl AppView {
         .detach();
     }
 
+    /// Window-on-top follows playback on the shown page, owned here at the
+    /// root so per-tab view swaps cannot race the release. Called from the
+    /// player observer (pause/resume), on render (backstop), and whenever
+    /// route or PiP ownership changes.
+    fn sync_on_top(&mut self, cx: &mut Context<Self>) {
+        let playing_on_page = {
+            let pl = player(cx).read(cx);
+            !pl.paused && !pl.eof && pl.video.is_some()
+        };
+        let on_top = store::settings_snapshot().on_top_while_playing
+            && matches!(self.route, Route::Watch { .. } | Route::Shorts(_))
+            && playing_on_page
+            && crate::ui::pip::owner(cx).is_none();
+        // Commit only when the change was actually applied: with the
+        // window hidden in the tray there is no visible window to restyle,
+        // and committing would desync the state until the next transition.
+        if on_top != self.on_top_applied && set_main_window_on_top(on_top) {
+            self.on_top_applied = on_top;
+        }
+    }
+
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
         let ended = cx.subscribe(player, |this: &mut Self, player, event: &crate::player::controller::PlayerEvent, cx| {
             if matches!(event, crate::player::controller::PlayerEvent::Ended) {
@@ -1218,6 +1362,10 @@ impl AppView {
             }
         });
         let observed = cx.observe(player, |this: &mut Self, player, cx| {
+            // pause/resume transitions reach the root only through here:
+            // AppView itself is a cached child and is not re-rendered by
+            // player notifies, so window-on-top must sync from the observer
+            this.sync_on_top(cx);
             let has_mini_video = Self::mini_video(player.read(cx)).is_some();
             if has_mini_video != this.had_mini_video {
                 this.had_mini_video = has_mini_video;
@@ -1297,7 +1445,10 @@ impl AppView {
         subs.push(cx.observe_global::<Toasts>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
-        subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
+        subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|this, cx| {
+            this.sync_on_top(cx);
+            cx.notify();
+        }));
         subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             // persist placement at most twice a second while the user drags/resizes
             if this.last_bounds_save.elapsed() > std::time::Duration::from_millis(500) {
@@ -1427,7 +1578,14 @@ impl AppView {
         let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
         let mut next_tab_id = 1u64;
-        for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
+        for r in pinned_routes {
+            if tabs.len() >= MAX_TABS.saturating_sub(1) {
+                break;
+            }
+            // first occurrence wins; later duplicates collapse into it
+            if tabs.iter().any(|t| Self::same_tab_route(&t.route, &r)) {
+                continue;
+            }
             tabs.push(Tab::new(next_tab_id, r, true));
             next_tab_id += 1;
         }
@@ -1436,12 +1594,25 @@ impl AppView {
         if independent_tab_playback { first.player = Some(p.clone()); }
         tabs.push(first);
         next_tab_id += 1;
+        // periodically unload tabs left inactive past the configured limit
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
+            let alive = this.update(cx, |this, cx| {
+                this.unload_idle_tabs(cx);
+                true
+            });
+            if !matches!(alive, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
         Self {
             tabs,
             active_tab,
             next_tab_id,
             independent_tab_playback,
             had_mini_video: false,
+            on_top_applied: false,
             route: start,
             page,
             history: Vec::new(),
@@ -2040,12 +2211,39 @@ impl AppView {
 
     // ───── tabs ─────
 
+    /// Tab identity for de-duplication: the same page, wherever it sits.
+    /// A watch tab is its video in its playlist context (the start time
+    /// doesn't make a new tab); everything else compares by route value.
+    fn same_tab_route(a: &Route, b: &Route) -> bool {
+        match (a, b) {
+            (Route::Watch { id: x, playlist: px, .. }, Route::Watch { id: y, playlist: py, .. }) => x == y && px == py,
+            _ => a == b,
+        }
+    }
+
     pub fn new_tab(&mut self, route: Route, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
         match &route {
             Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty() => return,
             _ => {}
         }
         cx.set_global(OpenMenu(None));
+        // already open: collapse into the existing tab (the first
+        // occurrence owns its position) instead of duplicating it.
+        // Home is exempt: the + button and Ctrl+T always make a fresh
+        // tab. A background open (Ctrl/middle-click) of an already-open
+        // page stays in the background instead of stealing focus.
+        let existing = (!matches!(route, Route::Home)).then(|| {
+            self.tabs.iter().enumerate().find_map(|(i, tab)| {
+                let r = if i == self.active_tab { &self.route } else { &tab.route };
+                Self::same_tab_route(r, &route).then_some(i)
+            })
+        }).flatten();
+        if let Some(i) = existing {
+            if i != self.active_tab && switch {
+                self.switch_tab(i, window, cx);
+            }
+            return;
+        }
         if self.tabs.len() >= MAX_TABS {
             toast(cx, tf!("You can have up to {0} tabs open", MAX_TABS));
             return;
@@ -2074,6 +2272,7 @@ impl AppView {
         self.drawer_open = false;
         // park the shown tab
         let cur = &mut self.tabs[self.active_tab];
+        cur.last_active = std::time::Instant::now();
         cur.route = self.route.clone();
         cur.page = Some(self.page.clone());
         cur.history = std::mem::take(&mut self.history);
@@ -2089,12 +2288,13 @@ impl AppView {
         if let Route::Watch { id, .. } = &cur.route {
             let id = id.clone();
             let pl = player(cx).read(cx);
-            cur.playback = pl.video.as_ref().filter(|v| v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time));
+            cur.playback = pl.video.as_ref().filter(|v| v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time, pl.paused));
         }
         // a tab that left its watch page keeps the video it owned, so closing
         // it can still stop that video
         // and show the other one
         self.active_tab = index;
+        self.tabs[index].last_active = std::time::Instant::now();
         if self.independent_tab_playback {
             self.activate_tab_player(index, cx);
         }
@@ -2114,11 +2314,13 @@ impl AppView {
             }
             stale |= matches!(&self.route, Route::Shorts(_)) && playing.is_none();
         }
+        let mut paused_after_build = false;
         if stale {
             // put back this tab's queue (the watch page keeps a queue its video is in)
             // and carry on where it left off
-            if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time))) = (&mut self.route, next.playback) {
+            if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time, paused))) = (&mut self.route, next.playback) {
                 if *id == vid {
+                    paused_after_build = paused;
                     if queue.iter().any(|v| v.id == vid) {
                         player(cx).update(cx, |p, _| p.replace_queue(queue, pos));
                     }
@@ -2128,10 +2330,37 @@ impl AppView {
                 }
             }
         }
+        if paused_after_build {
+            if let Route::Watch { id, .. } = &self.route {
+                let id = id.clone();
+                player(cx).update(cx, |p, _| p.start_paused_for = Some(id));
+            }
+        }
         self.page = match next.page {
             Some(p) if !stale => p,
             _ => build_page(&self.route.clone(), window, cx),
         };
+        // Rebuilding a watch page starts playback; a tab parked paused (or
+        // unloaded while paused) must come back paused, at its place. The
+        // intent is consumed by load_current as pause=yes on the loadfile;
+        // if no load followed (the shared player was already on this
+        // video), apply it directly instead of leaving it armed.
+        if paused_after_build {
+            let ent = player(cx);
+            let (armed, loading) = {
+                let pl = ent.read(cx);
+                (pl.start_paused_for.is_some(), pl.loading)
+            };
+            // play() sets loading synchronously and load_current consumes
+            // the intent on its loadfile; only when no load followed (the
+            // shared player was already on this video) pause directly
+            if armed && !loading {
+                ent.update(cx, |p, cx| {
+                    p.start_paused_for = None;
+                    p.set_paused(true, cx);
+                });
+            }
+        }
         if matches!(self.route, Route::Shorts(_)) {
             if let Ok(page) = self.page.clone().downcast::<shorts::ShortsPage>() {
                 page.update(cx, |page, cx| page.resume(cx));
@@ -2177,9 +2406,108 @@ impl AppView {
                 if matches!(&tab.route, Route::Watch { id, .. } if id != &video.id) {
                     tab.route = Route::Watch { id: video.id.clone(), playlist: None, start: None };
                 }
-                tab.playback = Some((video.id.clone(), playback.queue.clone(), playback.queue_pos, playback.time));
+                tab.playback = Some((video.id.clone(), playback.queue.clone(), playback.queue_pos, playback.time, playback.paused));
             }
             player.update(cx, |p, cx| p.release_tab_engine(cx));
+        }
+    }
+
+    /// Unloads tabs left inactive past the configured limit: their built
+    /// pages (and history views) are dropped, the route stays, and coming
+    /// back rebuilds the page. Pinned tabs, the PiP owner, and tabs with
+    /// playback running are kept.
+    fn unload_idle_tabs(&mut self, cx: &mut Context<Self>) {
+        let limit_min = store::settings_snapshot().inactive_tab_unload_min;
+        if limit_min == 0 {
+            return;
+        }
+        let limit = std::time::Duration::from_secs(limit_min as u64 * 60);
+        let now = std::time::Instant::now();
+        let pip_owner = crate::ui::pip::owner(cx);
+        let mut changed = false;
+        for i in 0..self.tabs.len() {
+            if i == self.active_tab {
+                continue;
+            }
+            let (route, own_player) = {
+                let tab = &self.tabs[i];
+                if tab.pinned || tab.page.is_none() {
+                    continue;
+                }
+                if now.duration_since(tab.last_active) < limit {
+                    continue;
+                }
+                // never unload out from under an open comment composer,
+                // wherever its page sits (current, history or forward)
+                let view_has_draft = |view: &AnyView| {
+                    if let Ok(w) = view.clone().downcast::<crate::ui::pages::watch::WatchPage>() {
+                        if w.read(cx).has_comment_draft() {
+                            return true;
+                        }
+                    }
+                    if let Ok(s) = view.clone().downcast::<shorts::ShortsPage>() {
+                        if s.read(cx).has_comment_draft() {
+                            return true;
+                        }
+                    }
+                    false
+                };
+                let draft_open = tab.page.as_ref().is_some_and(|v| view_has_draft(v))
+                    || tab.history.iter().any(|(_, v)| view_has_draft(v))
+                    || tab.forward.iter().any(|(_, v)| view_has_draft(v));
+                if draft_open {
+                    continue;
+                }
+                (tab.route.clone(), tab.player.clone())
+            };
+            // snapshot playback and release a paused own engine; a tab that
+            // is playing (its own player, or the shared one in the mini
+            // player) stays loaded
+            let mut skip = false;
+            let snapshot = |pl: &Player| -> Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64, bool)> {
+                let id = match &route {
+                    Route::Watch { id, .. } => id.clone(),
+                    _ => return None,
+                };
+                pl.video.as_ref().filter(|v| v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time, pl.paused))
+            };
+            if let Some(own) = &own_player {
+                if pip_owner.as_ref() == Some(own) {
+                    continue;
+                }
+                let pl = own.read(cx);
+                if !pl.paused && !pl.eof && pl.video.is_some() {
+                    skip = true;
+                } else if pl.has_engine() {
+                    let snap = snapshot(pl);
+                    if let Some(snap) = snap {
+                        self.tabs[i].playback = Some(snap);
+                    }
+                    own.update(cx, |p, cx| p.release_tab_engine(cx));
+                }
+            } else if !self.independent_tab_playback {
+                let shared = player(cx);
+                let pl = shared.read(cx);
+                let playing_this = !pl.paused
+                    && !pl.eof
+                    && matches!(&route, Route::Watch { id, .. } if pl.video.as_ref().is_some_and(|v| &v.id == id));
+                if playing_this {
+                    skip = true;
+                } else if let Some(snap) = snapshot(pl) {
+                    self.tabs[i].playback = Some(snap);
+                }
+            }
+            if skip {
+                continue;
+            }
+            let tab = &mut self.tabs[i];
+            tab.page = None;
+            tab.history.clear();
+            tab.forward.clear();
+            changed = true;
+        }
+        if changed {
+            cx.notify();
         }
     }
 
@@ -4534,6 +4862,9 @@ impl Render for AppView {
             ui.tab_bar_open = tab_bar_open;
             ui.drawer_open = drawer_open;
         }
+        // backstop sync (the timely path is the player observer, above):
+        // AppView is a cached child and does not re-render on pause alone
+        self.sync_on_top(cx);
         let fullscreen = ui.fullscreen && (is_watch || is_shorts);
         let mut root = div()
             .image_cache(self.images.clone())

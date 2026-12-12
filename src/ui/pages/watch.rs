@@ -117,6 +117,36 @@ impl WatchPage {
                         cx.notify();
                     }
                 }
+                PlayerEvent::ImmersiveChanged => {
+                    if store::settings_snapshot().idle_expand {
+                        cx.notify();
+                        // bounded redraw ticker for the 350ms stretch tween,
+                        // only on entry and only for the page actually shown;
+                        // a persistent GPUI animation would keep requesting
+                        // frames (and full re-renders) indefinitely
+                        if player(cx).read(cx).immersive
+                            && !this.comment_draft.is_some()
+                            && !this.live_chat_shown()
+                            && crate::ui::app::showing_watch_page(&this.id, cx)
+                        {
+                            cx.spawn(async move |this, cx| {
+                                for _ in 0..22 {
+                                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                                    let alive = this.update(cx, |this, cx| {
+                                        cx.notify();
+                                        this.player.read(cx).immersive
+                                            && !this.comment_draft.is_some()
+                                            && !this.live_chat_shown()
+                                    });
+                                    if !matches!(alive, Ok(true)) {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                        }
+                    }
+                }
                 // Re-rendering the page lays out every comment, queue row and related
                 // video again, so only do it when the glow is actually shown (#307, #332)
                 PlayerEvent::Ambient => {
@@ -550,7 +580,6 @@ impl WatchPage {
                                 cx.notify();
                             }
                         });
-                        let comments_token = w.comments_token.clone();
                         let has_chat = w.live_chat.is_some();
                         if let (Some(pid), Some(list)) = (this.playlist_id.clone(), w.playlist.as_ref()) {
                             crate::ui::music::note_playlist_title(&pid, &list.title, cx);
@@ -560,11 +589,8 @@ impl WatchPage {
                         if has_chat {
                             this.start_chat(cx);
                         }
-                        if !s.hide_comments {
-                            if let Some(t) = comments_token {
-                                this.load_comments(t, false, cx);
-                            }
-                        }
+                        // the first comments page loads lazily in render,
+                        // once the user scrolled down to it (see below)
                     }
                     Err(e) => this.info = Load::Error(e.to_string()),
                 }
@@ -661,6 +687,15 @@ impl WatchPage {
     }
 
     fn load_comments(&mut self, token: String, append: bool, cx: &mut Context<Self>) {
+        if store::settings_snapshot().hide_comments {
+            // hidden comments are neither fetched nor kept in memory
+            if !append {
+                self.comments_generation += 1;
+            }
+            self.comments = None;
+            self.comments_more_loading = false;
+            return;
+        }
         if !append {
             self.comments_generation += 1;
             self.comments = Some(Load::Loading);
@@ -670,6 +705,11 @@ impl WatchPage {
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.comments_generation != generation { return; }
+                if store::settings_snapshot().hide_comments {
+                    this.comments = None;
+                    this.comments_more_loading = false;
+                    return;
+                }
                 this.comments_more_loading = false;
                 match (res, append) {
                     (Ok(page), true) => {
@@ -699,7 +739,24 @@ impl WatchPage {
         .detach();
     }
 
+    /// A comment composer is open on this page (the idle-tab sweep must
+    /// not unload the page out from under it).
+    pub(crate) fn has_comment_draft(&self) -> bool {
+        self.comment_draft.is_some()
+    }
+
+    /// A live-chat panel is on screen (live videos only; ordinary videos
+    /// have a chat object too, but no panel is ever drawn for them).
+    pub(crate) fn live_chat_shown(&self) -> bool {
+        self.info.ready().is_some_and(|w| w.live_chat.is_some())
+            && self.chat.as_ref().is_some_and(|c| !c.hidden)
+    }
+
     fn load_replies(&mut self, comment_id: String, token: String, cx: &mut Context<Self>) {
+        if store::settings_snapshot().hide_comments {
+            self.replies.clear();
+            return;
+        }
         let append = matches!(self.replies.get(&comment_id), Some(Load::Ready(_)));
         if !append {
             self.replies.insert(comment_id.clone(), Load::Loading);
@@ -707,6 +764,10 @@ impl WatchPage {
         cx.spawn(async move |this, cx| {
             let res = blocking(move || innertube::account_comments(&token)).await;
             let _ = this.update(cx, |this, cx| {
+                if store::settings_snapshot().hide_comments {
+                    this.replies.clear();
+                    return;
+                }
                 match res {
                     Ok(p) => {
                         if let Some(Load::Ready((list, cont))) = this.replies.get_mut(&comment_id) {
@@ -1318,10 +1379,20 @@ impl WatchPage {
     fn render_comments(&mut self, w: &WatchInfo, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         if store::settings_snapshot().hide_comments {
-            return div().into_any_element();
+            // not fetched, not kept — but say so, or the empty spot below
+            // the description looks like the comments simply never load
+            self.comments = None;
+            self.replies.clear();
+            self.comments_more_loading = false;
+            return div()
+                .py_4()
+                .text_sm()
+                .text_color(p.text2)
+                .child(translate("Comments are hidden. Turn off Hide comments in Settings to show them."))
+                .into_any_element();
         }
         let Some(state) = &self.comments else {
-            return div().py_4().text_sm().text_color(p.text2).child(if w.comments_token.is_none() { translate("Comments are turned off.") } else { "" }).into_any_element();
+            return div().py_4().text_sm().text_color(p.text2).child(if w.comments_token.is_none() { translate("Comments are turned off.") } else { translate("Scroll down to load comments.") }).into_any_element();
         };
         let data = match state {
             Load::Loading => return spinner(cx).into_any_element(),
@@ -2003,6 +2074,45 @@ impl WatchPage {
     }
 }
 
+/// Whether the stretched (immersive) layout is in effect. Pure so the
+/// gating logic is testable without a window. `chat_shown` means a live
+/// chat panel is actually on screen (live videos only; ordinary videos
+/// have a chat object too, but no panel).
+#[allow(clippy::too_many_arguments)]
+fn immersive_active(
+    enabled: bool,
+    theater: bool,
+    fullscreen: bool,
+    windowed: bool,
+    shorts: bool,
+    pip_open: bool,
+    immersive: bool,
+    paused: bool,
+    eof: bool,
+    audio_only: bool,
+    has_error: bool,
+    has_video: bool,
+    draft_open: bool,
+    chat_input_focused: bool,
+    chat_shown: bool,
+) -> bool {
+    enabled
+        && !theater
+        && !fullscreen
+        && !windowed
+        && !shorts
+        && !pip_open
+        && immersive
+        && !paused
+        && !eof
+        && !audio_only
+        && !has_error
+        && has_video
+        && !draft_open
+        && !chat_input_focused
+        && !chat_shown
+}
+
 impl Render for WatchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::add(&crate::perf::PAGE_RENDERS, 1);
@@ -2010,8 +2120,32 @@ impl Render for WatchPage {
         let ui = *cx.global::<UiState>();
         let settings = store::settings_snapshot();
         let theater = settings.theater_mode;
+        // idle auto-expand state, computed first: while it is on, the page
+        // must not paginate (the immersive layout is one viewport tall, so
+        // near_bottom/scroll_past would stay true and happily fetch comment
+        // and related pages forever behind the stretched video)
+        let immersive = {
+            let pl = player(cx).read(cx);
+            immersive_active(
+                settings.idle_expand,
+                theater,
+                ui.fullscreen,
+                ui.windowed,
+                ui.shorts,
+                crate::ui::pip::handle(cx).is_some(),
+                pl.immersive,
+                pl.paused,
+                pl.eof,
+                pl.audio_only,
+                pl.error.is_some(),
+                pl.video.is_some(),
+                self.comment_draft.is_some(),
+                self.chat.as_ref().is_some_and(|c| c.input.read(cx).focus_handle(cx).is_focused(window)),
+                self.live_chat_shown(),
+            )
+        };
         // infinite scroll: comments, then related
-        if near_bottom(&self.scroll, 600.0) {
+        if !immersive && near_bottom(&self.scroll, 600.0) {
             if let Some(Load::Ready(c)) = &self.comments {
                 if let (Some(tok), false) = (c.continuation.clone(), self.comments_more_loading) {
                     self.comments_more_loading = true;
@@ -2099,6 +2233,55 @@ impl Render for WatchPage {
         } else {
             primary_w * (9. / 16.)
         };
+        // lazy first comments page: don't fetch (or keep) comments until the
+        // user scrolled past the player down to where they start; on short
+        // pages they are on screen already and load at once
+        if !immersive && !settings.hide_comments && self.comments.is_none() {
+            let tok = self.info.ready().and_then(|w| w.comments_token.clone());
+            if let Some(tok) = tok {
+                if scroll_past(&self.scroll, f32::from(player_h)) {
+                    if crate::perf::on() {
+                        eprintln!("[comments] lazy first load (scrolled past player)");
+                    }
+                    self.load_comments(tok, false, cx);
+                }
+            }
+        }
+        // idle auto-expand layout (state computed at the top of render):
+        // entering animates from the normal player box, leaving (pointer
+        // activity or pause) restores the page layout at once
+        if immersive {
+            let (nw, nh) = (f32::from(primary_w), f32::from(player_h));
+            let fh = (f32::from(vp.height)
+                - 56.
+                - if ui.tab_bar_open { crate::ui::app::TAB_BAR_HEIGHT } else { 0. }
+                - if crate::incognito::active() { 30. } else { 0. }
+                - 24.)
+            .max(nh);
+            let fw = f32::from(vp.width) - 48.;
+            let nx = if two_col {
+                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(24.)
+            } else {
+                24.
+            };
+            let since = crate::player::controller::player(cx).read(cx).immersive_since;
+            let raw_t = since.map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.)).unwrap_or(1.);
+            let t = ease_out_quint()(raw_t);
+            let enter = div()
+                .ml(px(nx + (24. - nx) * t))
+                .mt(px(24.))
+                .w(px(nw + (fw - nw) * t))
+                .h(px(nh + (fh - nh) * t))
+                .flex_none()
+                .bg(black())
+                .child(crate::ui::slot::player_slot(cx));
+            // No scroll tracking here, deliberately: the handle keeps the
+            // normal page's metrics, so the first frame back (metrics of a
+            // one-viewport page read as "at the bottom") cannot fire a
+            // pagination round on exit. The pre-scroll offset is also
+            // preserved across the immersive episode.
+            return div().size_full().overflow_hidden().bg(black()).child(enter).into_any_element();
+        }
         let info = match &self.info {
             Load::Ready(w) => Some(w.clone()),
             _ => None,
@@ -2353,7 +2536,7 @@ pub(crate) fn reply_parents(list: &[Comment]) -> Vec<Option<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Comment, reply_parents};
+    use super::{Comment, immersive_active, reply_parents};
     fn c(author: &str, text: &str) -> Comment {
         Comment { author: author.into(), text: text.into(), ..Default::default() }
     }
@@ -2371,6 +2554,30 @@ mod tests {
         let p = reply_parents(&list);
         // index 3 is already three levels deep, so answers to it sit beside it
         assert_eq!(p, vec![None, Some(0), None, Some(1), None, Some(1), Some(1)]);
+    }
+
+    #[test]
+    fn immersive_predicate_gates() {
+        // (enabled, theater, fullscreen, windowed, shorts, pip, immersive, paused,
+        //  eof, audio_only, has_error, has_video, draft, chat_focused, chat_shown)
+        let base = [true, false, false, false, false, false, true, false, false, false, false, true, false, false, false];
+        let on = |over: &[(usize, bool)]| {
+            let mut v = base;
+            for (i, val) in over {
+                v[*i] = *val;
+            }
+            immersive_active(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14])
+        };
+        assert!(on(&[]), "plain playing VOD engages");
+        assert!(!on(&[(14, true)]), "live chat open suppresses");
+        assert!(on(&[(14, false)]), "live chat collapsed (or VOD) engages");
+        assert!(!on(&[(12, true)]), "comment draft suppresses");
+        assert!(!on(&[(13, true)]), "focused chat input suppresses");
+        assert!(!on(&[(5, true)]), "PiP open suppresses");
+        assert!(!on(&[(7, true)]), "paused suppresses");
+        assert!(!on(&[(8, true)]), "EOF suppresses");
+        assert!(!on(&[(0, false)]), "setting off suppresses");
+        assert!(!on(&[(11, false)]), "no video suppresses");
     }
 }
 

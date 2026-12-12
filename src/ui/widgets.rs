@@ -453,6 +453,14 @@ pub fn near_bottom(handle: &impl ScrollbarHandle, margin: f32) -> bool {
     (max > 0.0 && off >= max - margin) || (laid_out && max <= 0.0)
 }
 
+/// True once the user scrolled past `past` px, or near the bottom already
+/// (which includes short pages that fit the viewport: whatever follows is
+/// on screen without scrolling). For lazy first loads of below-fold content.
+pub fn scroll_past(handle: &impl ScrollbarHandle, past: f32) -> bool {
+    let off: f32 = (-handle.offset().y).into();
+    near_bottom(handle, 600.0) || off > past
+}
+
 pub fn content_width(cx: &App) -> Pixels {
     let w = cx.global::<crate::ui::app::UiState>().content_width;
     if w <= spx(100.) { spx(1000.) } else { w }

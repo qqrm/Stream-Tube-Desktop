@@ -800,6 +800,24 @@ impl SettingsPage {
                 switch("pip-always-on-top", s.pip_always_on_top, |s, v| s.pip_always_on_top = v, cx),
                 cx,
             ))
+            .child(row(
+                "Expand video over the window when idle",
+                "While playing, the video fills the whole window once the controls hide; moving the mouse, clicking or pausing brings the page back",
+                switch("idle-expand", s.idle_expand, |s, v| s.idle_expand = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Window above other apps while playing",
+                "Keep this window in front during playback; pausing releases it (Windows only for now)",
+                switch("on-top-playing", s.on_top_while_playing, |s, v| s.on_top_while_playing = v, cx),
+                cx,
+            ))
+            .child(row(
+                "Unload idle tabs after",
+                "Tabs left inactive this long unload and reload when you come back; pinned and playing tabs stay",
+                self.choice("tab-unload", &[(0u32, "Never"), (1, "1 minute"), (5, "5 minutes"), (15, "15 minutes"), (30, "30 minutes")], s.inactive_tab_unload_min, |s, v| s.inactive_tab_unload_min = v, cx),
+                cx,
+            ))
             .child(row("Show video title in player", "Display the title in the upper-left corner of the player", switch("spt", s.show_player_title, |s, v| s.show_player_title = v, cx), cx))
             .child(row(
                 "Default quality",
@@ -1111,7 +1129,7 @@ impl SettingsPage {
                     .child(row("Hide live streams", "", switch("hl", s.hide_live, |s, v| s.hide_live = v, cx), cx))
                     .child(row("Hide upcoming / premieres", "", switch("hu", s.hide_upcoming, |s, v| s.hide_upcoming = v, cx), cx))
                     .child(row("Hide members-only videos", "", switch("hmo", s.hide_members_only, |s, v| s.hide_members_only = v, cx), cx))
-                    .child(row("Hide comments", "", switch("hc", s.hide_comments, |s, v| s.hide_comments = v, cx), cx))
+                    .child(row("Hide comments", "Comments are not loaded at all: no requests, nothing kept in memory. When shown, they load on scroll.", switch("hc", s.hide_comments, |s, v| s.hide_comments = v, cx), cx))
                     .child(row("Hide related videos", "", switch("hr", s.hide_related, |s, v| s.hide_related = v, cx), cx))
                     .child(row("Hide description", "", switch("hd", s.hide_description, |s, v| s.hide_description = v, cx), cx))
                     .child(row("Hide view counts", "", switch("hv", s.hide_view_counts, |s, v| s.hide_view_counts = v, cx), cx))
