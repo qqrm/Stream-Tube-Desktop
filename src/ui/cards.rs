@@ -212,10 +212,10 @@ pub fn download_menu_items(video: &VideoItem, anchor: Point<Pixels>) -> Vec<Menu
 }
 
 pub fn video_menu_items(v: &VideoItem) -> Vec<MenuItem> {
-    video_menu_items_with(v, true)
+    video_menu_items_with(v, true, HideContext::Default)
 }
 
-fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuItem> {
+fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool, ctx: HideContext) -> Vec<MenuItem> {
     // youtube.com's items in its order, then the app's own
     let mut items = Vec::new();
     let mut extras = Vec::new();
@@ -288,12 +288,24 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
     }));
     let hid = v.clone();
-    items.push(MenuItem::new("eye-off", t("Hide on this device"), move |_, cx| hide_video(&hid, cx)));
-    // only when the account can actually carry the signal, so the item never
-    // pretends to do what a local hide already does
-    if can_hide_native(v) {
-        let v = v.clone();
-        items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| hide_native(&v, cx)));
+    // The menu's hide item mirrors the card's × in this context (see
+    // hide_button): plain Hide in Subscriptions, Not interested where the
+    // account can carry the signal, and "Hide on this device" only as the
+    // no-account/no-token fallback. In History the × removes from history
+    // (the item below), so no hide items there.
+    match ctx {
+        HideContext::Subscriptions => {
+            items.push(MenuItem::new("eye-off", t("Hide"), move |_, cx| hide_video(&hid, cx)));
+        }
+        HideContext::History => {}
+        HideContext::Default => {
+            if can_hide_native(v) {
+                let v = v.clone();
+                items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| hide_native(&v, cx)));
+            } else {
+                items.push(MenuItem::new("eye-off", t("Hide on this device"), move |_, cx| hide_video(&hid, cx)));
+            }
+        }
     }
     if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
@@ -509,10 +521,6 @@ fn is_watched_in_history(id: &str) -> bool {
     store::progress_map().contains_key(id)
 }
 
-fn more_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
-    more_button_with(id, v, MenuExtra::default(), cx)
-}
-
 /// Extra items for a card's menu.
 #[derive(Clone, Default)]
 pub struct MenuExtra {
@@ -529,20 +537,20 @@ impl From<Vec<MenuItem>> for MenuExtra {
 
 /// The video's menu; `extra` items go in after "Save to playlist…", or where
 /// "Save to Watch later" would be.
-fn menu_with(v: &VideoItem, extra: &MenuExtra) -> Vec<MenuItem> {
-    let mut items = video_menu_items_with(v, !extra.replaces_watch_later);
+fn menu_with(v: &VideoItem, extra: &MenuExtra, ctx: HideContext) -> Vec<MenuItem> {
+    let mut items = video_menu_items_with(v, !extra.replaces_watch_later, ctx);
     let at = items.len().min(if extra.replaces_watch_later { 2 } else { 4 });
     items.splice(at..at, extra.items.iter().cloned());
     items
 }
 
 /// A right click on a card opens the same menu as its three-dots button.
-fn right_click_menu(v: &VideoItem, extra: MenuExtra) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+fn right_click_menu(v: &VideoItem, extra: MenuExtra, ctx: HideContext) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     let v = v.clone();
     move |ev, window, cx| {
         cx.stop_propagation();
         let mut items = selected_text_item(window, cx);
-        items.extend(menu_with(&v, &extra));
+        items.extend(menu_with(&v, &extra, ctx));
         open_menu(ev.position, items, window, cx);
     }
 }
@@ -601,9 +609,9 @@ fn menu_button(id: SharedString, menu: impl Fn() -> Vec<MenuItem> + 'static, cx:
 
 /// A video card's three-dots button; `extra` items go into the menu after
 /// "Save to playlist…".
-fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App) -> Stateful<Div> {
+fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, ctx: HideContext, cx: &App) -> Stateful<Div> {
     let v = v.clone();
-    menu_button(id, move || menu_with(&v, &extra), cx)
+    menu_button(id, move || menu_with(&v, &extra, ctx), cx)
 }
 
 fn watch_route(v: &VideoItem) -> Route {
@@ -682,7 +690,7 @@ pub fn video_card_with(v: &VideoItem, width: Pixels, show_channel: bool, hide_ct
         .cursor_pointer()
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default(), hide_ctx))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -748,7 +756,7 @@ pub fn video_card_with(v: &VideoItem, width: Pixels, show_channel: bool, hide_ct
                         .child(div().text_sm().text_color(p.text2).truncate().child(meta))
                         .children(members_only_label(v, p)),
                 )
-                .child(more_button(SharedString::from(format!("vm-{}", v.id)), v, cx)),
+                .child(more_button_with(SharedString::from(format!("vm-{}", v.id)), v, MenuExtra::default(), hide_ctx, cx)),
         )
         .into_any_element()
 }
@@ -776,7 +784,7 @@ pub fn shorts_card_with(v: &VideoItem, width: Pixels, hide_ctx: HideContext, cx:
         .cursor_pointer()
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default(), hide_ctx))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -799,7 +807,7 @@ pub fn shorts_card_with(v: &VideoItem, width: Pixels, hide_ctx: HideContext, cx:
                         .child(video_title(SharedString::from(format!("sct-{}", v.id)), title).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
                         .when_some(v.views_text.clone(), |d, vt| d.child(div().text_xs().text_color(p.text2).child(vt))),
                 )
-                .child(more_button(SharedString::from(format!("sm-{}", v.id)), v, cx)),
+                .child(more_button_with(SharedString::from(format!("sm-{}", v.id)), v, MenuExtra::default(), hide_ctx, cx)),
         )
         .into_any_element()
 }
@@ -826,7 +834,7 @@ pub fn video_row_with(v: &VideoItem, thumb_w: Pixels, hide_ctx: HideContext, cx:
         .cursor_pointer()
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default(), hide_ctx))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -850,7 +858,7 @@ pub fn video_row_with(v: &VideoItem, thumb_w: Pixels, hide_ctx: HideContext, cx:
                         .when(hide_ctx != HideContext::History && store::settings_snapshot().hide_button_on_cards, |d| {
                             d.child(hide_button_inline(SharedString::from(format!("vrh-{}", v.id)), v, hide_ctx, cx))
                         })
-                        .child(more_button(SharedString::from(format!("vrm-{}", v.id)), v, cx)),
+                        .child(more_button_with(SharedString::from(format!("vrm-{}", v.id)), v, MenuExtra::default(), hide_ctx, cx)),
                 )
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .children(members_only_label(v, p))
@@ -921,7 +929,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
         .when(active, |d| d.bg(p.hover))
         .hover(move |s| s.bg(p.surface))
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone(), HideContext::Default))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -962,7 +970,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v)))
                 .children(members_only_label(v, p)),
         )
-        .child(more_button_with(SharedString::from(format!("crm-{}", v.id)), v, extra, cx))
+        .child(more_button_with(SharedString::from(format!("crm-{}", v.id)), v, extra, HideContext::Default, cx))
         .into_any_element()
 }
 
