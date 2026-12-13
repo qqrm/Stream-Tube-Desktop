@@ -2277,6 +2277,13 @@ impl AppView {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        // A base (Essentials) tab is a permanent place: following a link
+        // from it opens a new document tab below the block (deduped by
+        // new_tab) instead of repainting the base tab itself.
+        if self.tabs.get(self.active_tab).is_some_and(|t| t.base_key.is_some()) && !Self::same_tab_route(&self.route, &route) {
+            self.new_tab(route, true, window, cx);
+            return;
+        }
         self.go_inner(route, false, window, cx);
     }
 
@@ -5982,7 +5989,7 @@ impl AppView {
         let toasts = cx.try_global::<Toasts>().map(|t| t.items.clone()).unwrap_or_default();
         div()
             .absolute()
-            .left_4()
+            .right_4()
             .bottom_4()
             .flex()
             .flex_col()
@@ -6040,7 +6047,7 @@ impl AppView {
                 .with_animation(
                     anim_id,
                     Animation::new(std::time::Duration::from_millis(240)).with_easing(ease_out_quint()),
-                    |d, t| d.opacity(t).ml(spx((1. - t) * -24.)),
+                    |d, t| d.opacity(t).mr(spx((1. - t) * -24.)),
                 )
             }))
     }
