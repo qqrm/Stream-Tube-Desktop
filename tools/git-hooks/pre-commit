@@ -1,0 +1,31 @@
+#!/bin/sh
+# Block commits in the primary checkout and on integration branches.
+# Work happens in task worktrees (WT/Stream-Tube-Desktop/<slug>); the
+# primary checkout is only touched at task boundaries (fetch, fast-forward
+# integration). Deliberate integration commits in the primary checkout can
+# bypass with BETTERTUBE_ALLOW_PRIMARY_COMMIT=1.
+# Tracked copy: tools/git-hooks/pre-commit (same content).
+if [ -n "$BETTERTUBE_ALLOW_PRIMARY_COMMIT" ]; then
+    exit 0
+fi
+common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+case "$common" in
+    /*) ;;
+    *) common="$(pwd)/$common" ;;
+esac
+main_top=$(dirname "$common")
+top=$(git rev-parse --show-toplevel 2>/dev/null)
+branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || true)
+if [ "$top" = "$main_top" ]; then
+    echo "commit blocked: the primary checkout is for task boundaries only." >&2
+    echo "Open a task worktree instead: WT/Stream-Tube-Desktop/<slug> (branch from origin/developer)." >&2
+    echo "Deliberate integration commit: BETTERTUBE_ALLOW_PRIMARY_COMMIT=1 git commit ..." >&2
+    exit 1
+fi
+case "$branch" in
+    developer|main|master)
+        echo "commit blocked: integration branch '$branch' must not receive direct commits; use a task branch." >&2
+        exit 1
+        ;;
+esac
+exit 0
