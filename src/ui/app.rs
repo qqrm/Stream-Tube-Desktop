@@ -2934,26 +2934,37 @@ impl AppView {
     }
 
     fn set_panel_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
-        let (hide_gen, changed, last_x) = {
+        // Every hover transition bumps the generation, cancelling the
+        // opposite pending timer: borderline jitter at the zone edge then
+        // neither flashes the panel in nor collapses it mid-glance.
+        let (hide_gen, was_visible, last_x) = {
             let ui = cx.global_mut::<UiState>();
             ui.panel_hide_gen = ui.panel_hide_gen.wrapping_add(1);
-            let hide_gen = ui.panel_hide_gen;
-            let changed = if visible {
-                let was = ui.panel_overlay;
-                ui.panel_overlay = true;
-                !was
-            } else {
-                ui.panel_overlay
-            };
-            (hide_gen, changed, ui.panel_last_x)
+            (ui.panel_hide_gen, ui.panel_overlay, ui.panel_last_x)
         };
         if visible {
-            if changed {
-                cx.notify();
+            if was_visible {
+                // already open: the generation bump alone cancels a
+                // pending hide
+                return;
             }
+            // Show only after a short sustained hover, so sweeping the
+            // pointer along the left edge (e.g. toward the topbar buttons)
+            // doesn't flash the panel in on the way past.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                let _ = this.update(cx, |_, cx| {
+                    let ui = cx.global_mut::<UiState>();
+                    if ui.panel_hide_gen == hide_gen && !ui.panel_overlay {
+                        ui.panel_overlay = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
             return;
         }
-        if !changed {
+        if !was_visible {
             return;
         }
         // Brief excursions off the panel shouldn't collapse it: only drop
@@ -2963,7 +2974,7 @@ impl AppView {
         // leaving rightward into the page.
         let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         let pw = (232. * scale).max(168.);
-        let delay = if last_x < pw * 0.5 { 420 } else { 350 };
+        let delay = if last_x < pw * 0.5 { 850 } else { 700 };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(delay)).await;
             let _ = this.update(cx, |_, cx| {
@@ -3688,7 +3699,7 @@ impl AppView {
         let x = gpui_kit::base::spring(
             "panel-auto-x",
             if presented { 0. } else { -pw },
-            gpui_kit::base::Spring::new(std::time::Duration::from_millis(260)).with_epsilon(0.5),
+            gpui_kit::base::Spring::new(std::time::Duration::from_millis(340)).with_epsilon(1.0),
             window,
             cx,
         );
