@@ -66,6 +66,8 @@ pub struct UiState {
     pub idle_immersive: bool,
     /// the auto-hide left panel overlay is logically present (hovered)
     pub panel_overlay: bool,
+    /// visible width of the left panel overlay (px, logical), 0 when hidden
+    pub panel_overlay_width: f32,
     /// generation counter cancelling stale auto-hide timers
     pub panel_hide_gen: u64,
     /// the topbar overlay (over a playing-full video) is currently shown
@@ -2901,6 +2903,21 @@ impl AppView {
         cx.notify();
     }
 
+    fn base_row_pitch() -> f32 {
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        (38. * scale).max(26.) + 4. * scale
+    }
+
+    /// Where a dragged base tab would land, clamped inside the base block.
+    fn base_drag_insert_pos(&self, from: usize, start_y: f32, cur_y: f32) -> usize {
+        let base_count = self.tabs.iter().take_while(|t| t.base_key.is_some()).count();
+        if base_count == 0 {
+            return from;
+        }
+        let steps = ((cur_y - start_y) / Self::base_row_pitch()).round() as i32;
+        (from as i32 + steps).clamp(0, base_count as i32 - 1) as usize
+    }
+
     /// Move a base tab within the base block by drag distance; persists the
     /// base order so it survives restarts.
     fn reorder_base_tab(&mut self, id: u64, start_y: f32, cur_y: f32, cx: &mut Context<Self>) {
@@ -2910,11 +2927,7 @@ impl AppView {
         if self.tabs[from].base_key.is_none() {
             return;
         }
-        let base_count = self.tabs.iter().take_while(|t| t.base_key.is_some()).count();
-        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
-        let pitch = (38. * scale).max(26.) + 4. * scale;
-        let steps = ((cur_y - start_y) / pitch).round() as i32;
-        let to = (from as i32 + steps).clamp(0, base_count as i32 - 1) as usize;
+        let to = self.base_drag_insert_pos(from, start_y, cur_y);
         if to == from {
             return;
         }
@@ -3049,10 +3062,13 @@ impl AppView {
                 let _ = this.update(cx, |_, cx| {
                     let ui = cx.global_mut::<UiState>();
                     if ui.panel_hide_gen == hide_gen && !ui.panel_overlay {
+                        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+                        ui.panel_overlay_width = (232.0 * scale).max(168.0);
                         ui.panel_overlay = true;
                         // the side panel never appears without the top bar
                         ui.topbar_overlay = true;
                         ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+                        crate::player::controller::player(cx).update(cx, |_, cx| cx.notify());
                         cx.notify();
                     }
                 });
@@ -3077,9 +3093,11 @@ impl AppView {
                 let ui = cx.global_mut::<UiState>();
                 if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
                     ui.panel_overlay = false;
+                    ui.panel_overlay_width = 0.0;
                     // cancel the top bar's own timers; it goes away with
                     // the panel below, not before it
                     ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+                    crate::player::controller::player(cx).update(cx, |_, cx| cx.notify());
                     cx.notify();
                 }
             });
@@ -3419,8 +3437,13 @@ impl AppView {
                 }
             }
         }
-        let mut col = div().flex().flex_col().gap_1();
+        let mut col = div().relative().flex().flex_col().gap_1();
         let mut base_divider_done = false;
+        let drag = drag_state.get();
+        let drag_active = drag.id.is_some() && drag.moved;
+        let drag_from = drag.id.and_then(|did| self.tabs.iter().position(|t| t.id == did));
+        let drag_to = drag_from.map(|from| self.base_drag_insert_pos(from, drag.start_y, drag.cur_y));
+        let row_pitch = Self::base_row_pitch();
         for i in 0..self.tabs.len() {
             let active = i == self.active_tab;
             let pinned = self.tabs[i].pinned;
@@ -3475,11 +3498,27 @@ impl AppView {
                     let drag = drag_state.get();
                     let dragged = drag.id == Some(id);
                     let dy = if dragged { drag.cur_y - drag.start_y } else { 0. };
-                    col = col.child(
-                        div()
+                    // neighbours slide aside with a spring while dragging
+                    let shift = if drag_active && !dragged {
+                        let target = match (drag_from, drag_to) {
+                            (Some(from), Some(to)) if to > from && i > from && i <= to => -row_pitch,
+                            (Some(from), Some(to)) if to < from && i >= to && i < from => row_pitch,
+                            _ => 0.,
+                        };
+                        gpui_kit::base::spring(
+                            format!("reorder-shift-{id}"),
+                            target,
+                            gpui_kit::base::Spring::new(std::time::Duration::from_millis(260)).with_epsilon(1.0),
+                            window,
+                            cx,
+                        )
+                    } else {
+                        0.
+                    };
+                    let row = div()
                             .id(("vtab", id))
                             .relative()
-                            .top(px(dy))
+                            .top(px(if dragged { dy } else { shift }))
                             .flex()
                             .flex_none()
                             .items_center()
@@ -3565,8 +3604,9 @@ impl AppView {
                                     }
                                 }
                             }))
-                            .on_mouse_down(MouseButton::Right, hide_menu),
-                    );
+                            .on_mouse_down(MouseButton::Right, hide_menu);
+                    // the dragged row floats above its neighbours
+                    col = if dragged { col.child(deferred(row)) } else { col.child(row) };
                 }
                 continue;
             }
@@ -3737,6 +3777,25 @@ impl AppView {
                         )
                     }),
             );
+        }
+        if drag_active {
+            if let Some(to) = drag_to {
+                let y = to as f32 * row_pitch - 2. * scale - 5.;
+                col = col.child(
+                    div()
+                        .id("reorder-insert-line")
+                        .absolute()
+                        .left(spx(6.))
+                        .right(spx(6.))
+                        .top(px(y))
+                        .h(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().flex_none().size(px(8.)).rounded_full().bg(p.accent))
+                        .child(div().flex_1().h(px(2.)).rounded_full().bg(p.accent)),
+                );
+            }
         }
         col.into_any_element()
     }
