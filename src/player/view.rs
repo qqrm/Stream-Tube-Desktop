@@ -1211,7 +1211,19 @@ impl Render for PlayerView {
                     );
                 }
             }
-            root = root.child(self.render_controls(time, duration, ui, window, cx));
+            let mini = self.mini;
+            let pip = self.pip;
+            let ui_live = *cx.global::<crate::ui::app::UiState>();
+            let panel_inset = if !mini && !pip { ui_live.panel_overlay_width } else { 0.0 };
+            let controls = self.render_controls(time, duration, ui, window, cx);
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(gpui::px(panel_inset))
+                    .right_0()
+                    .bottom_0()
+                    .child(controls),
+            );
         }
         if let Some(m) = self.menu {
             root = root.child(self.render_menu(m, cx));
