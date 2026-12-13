@@ -2383,7 +2383,7 @@ impl AppView {
         if switch {
             self.switch_tab(at, window, cx);
         } else {
-            toast(cx, t("Opened in a new tab"));
+            // no toast: the tab appearing in the panel is the feedback
             cx.notify();
         }
     }
