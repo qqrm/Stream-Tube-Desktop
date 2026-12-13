@@ -119,28 +119,10 @@ impl WatchPage {
                 }
                 PlayerEvent::ImmersiveChanged => {
                     if store::settings_snapshot().idle_expand {
+                        // one repaint for the layout switch; there is no
+                        // stretch tween to feed (the layout applies at full
+                        // size immediately)
                         cx.notify();
-                        // bounded redraw ticker for the 350ms stretch tween,
-                        // only on entry and only for the page actually shown;
-                        // a persistent GPUI animation would keep requesting
-                        // frames (and full re-renders) indefinitely
-                        if this.immersive_ticker_wanted(cx)
-                            && crate::ui::app::showing_watch_page(&this.id, cx)
-                        {
-                            cx.spawn(async move |this, cx| {
-                                for _ in 0..22 {
-                                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                                    let alive = this.update(cx, |this, cx| {
-                                        cx.notify();
-                                        this.immersive_ticker_wanted(cx)
-                                    });
-                                    if !matches!(alive, Ok(true)) {
-                                        break;
-                                    }
-                                }
-                            })
-                            .detach();
-                        }
                     }
                 }
                 // Re-rendering the page lays out every comment, queue row and related
@@ -746,24 +728,6 @@ impl WatchPage {
     pub(crate) fn live_chat_shown(&self) -> bool {
         self.info.ready().is_some_and(|w| w.live_chat.is_some())
             && self.chat.as_ref().is_some_and(|c| !c.hidden)
-    }
-
-    /// Whether the 350ms stretch tween should keep redrawing this page:
-    /// the layout predicate's inputs that don't need a window (chat-input
-    /// focus is render-only; a focused input also means a draft or the
-    /// chat panel is up, which are checked here).
-    fn immersive_ticker_wanted(&self, cx: &mut Context<Self>) -> bool {
-        let pl = self.player.read(cx);
-        pl.immersive
-            && !pl.paused
-            && !pl.eof
-            && !pl.audio_only
-            && pl.error.is_none()
-            && pl.init_error.is_none()
-            && pl.video.is_some()
-            && crate::ui::pip::handle(cx).is_none()
-            && !self.comment_draft.is_some()
-            && !self.live_chat_shown()
     }
 
     fn load_replies(&mut self, comment_id: String, token: String, cx: &mut Context<Self>) {

@@ -1508,7 +1508,12 @@ impl AppView {
             use crate::player::controller::PlayerEvent;
             match event {
                 PlayerEvent::Ended => this.autoplay_in_mini_player(player, cx),
-                PlayerEvent::Loaded | PlayerEvent::QueueChanged | PlayerEvent::Feedback => {}
+                // Feedback is deliberately not a save trigger: it fires on
+                // both show and hide of every keypress feedback, and each
+                // save serializes every tab's queue to the DB. Position is
+                // covered by Loaded/QueueChanged, pause transitions, the
+                // 10s playing loop and window close.
+                PlayerEvent::Loaded | PlayerEvent::QueueChanged => {}
                 _ => return,
             }
             // playback state moved: persist the session on the event,
@@ -1810,12 +1815,16 @@ impl AppView {
         // pinned flags, watch playback snapshots); without a session the
         // pinned-tabs list is the fallback, as before
         match &session {
-            Some(s) if !s.tabs.is_empty() => {
+            Some(s) => {
                 let (restored, next) = Self::tabs_from_session(s, next_tab_id);
                 tabs = restored;
                 next_tab_id = next;
             }
-            _ => {
+            // no session yet (a pre-session profile): the legacy pinned
+            // list is the one-time upgrade path, read only here and never
+            // written again — an existing-but-empty session must not fall
+            // through to it and resurrect long-closed tabs
+            None => {
                 let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .unwrap_or_default();
@@ -2890,7 +2899,6 @@ impl AppView {
         if was_active && closed_is_subs {
             self.go(Route::Subscriptions, window, cx);
         }
-        self.save_pinned_tabs();
         self.save_session(cx);
         cx.notify();
     }
@@ -3029,6 +3037,11 @@ impl AppView {
     }
 
     pub fn restore_base_tab(&mut self, key: &str, cx: &mut Context<Self>) {
+        // the startup specs gate Liked on sign-in; restore must too, or
+        // Settings resurrects a tab that vanishes again next restart
+        if key == "liked" && !auth::signed_in() {
+            return;
+        }
         let route = match key {
             "subscriptions" => Route::Subscriptions,
             "shorts" => Route::Shorts(None),
@@ -3057,11 +3070,19 @@ impl AppView {
             _ => return,
         };
         let vertical = store::settings_snapshot().vertical_tabs;
-        if let Some(t) = self.tabs.iter_mut().find(|t| Self::same_tab_route(&t.route, &route)) {
+        if let Some(pos) = self.tabs.iter().position(|t| Self::same_tab_route(&t.route, &route)) {
             if vertical {
+                // converting in place would strand a base tab among the
+                // document tabs (the base block is a prefix invariant the
+                // drag clamp and new-tab placement rely on): move it to
+                // the end of the block instead
+                let active_id = self.tabs[self.active_tab].id;
+                let mut t = self.tabs.remove(pos);
                 t.base_key = Some(static_key);
                 t.pinned = true;
-                self.save_pinned_tabs();
+                let at = self.tabs.iter().position(|x| x.base_key.is_none()).unwrap_or(self.tabs.len());
+                self.tabs.insert(at, t);
+                self.active_tab = self.tabs.iter().position(|x| x.id == active_id).unwrap_or(0);
                 self.save_session(cx);
             }
             cx.notify();
@@ -3075,7 +3096,6 @@ impl AppView {
         tab.base_key = Some(static_key);
         let at = self.tabs.iter().position(|t| t.base_key.is_none()).unwrap_or(self.tabs.len());
         self.tabs.insert(at, tab);
-        self.save_pinned_tabs();
         self.save_session(cx);
         cx.notify();
     }
@@ -3135,7 +3155,6 @@ impl AppView {
         }
         let order: Vec<String> = self.tabs.iter().filter_map(|t| t.base_key.map(|k| k.to_string())).collect();
         store::kv_set("base_tab_order", &serde_json::to_string(&order).unwrap_or_default());
-        self.save_pinned_tabs();
         cx.notify();
     }
 
@@ -3159,7 +3178,6 @@ impl AppView {
                 s.hidden_panel_items.push(key.to_string());
             }
         });
-        self.save_pinned_tabs();
         self.save_session(cx);
         cx.notify();
     }
@@ -3208,7 +3226,12 @@ impl AppView {
             self.route.clone()
         });
         let state = SessionState { tabs, active_route };
-        store::kv_set(SESSION_KEY, &serde_json::to_string(&state).unwrap_or_default());
+        // never overwrite a good session with an empty value: a failed
+        // serialization keeps the previous save instead of destroying it
+        match serde_json::to_string(&state) {
+            Ok(json) => store::kv_set(SESSION_KEY, &json),
+            Err(error) => eprintln!("streamtube: could not serialize the tab session: {error}"),
+        }
     }
 
     fn load_session() -> Option<SessionState> {
@@ -3234,24 +3257,12 @@ impl AppView {
         (tabs, next_id)
     }
 
-    fn save_pinned_tabs(&self) {
-        let pinned: Vec<Route> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.pinned)
-            .map(|(i, t)| if i == self.active_tab { self.route.clone() } else { t.route.clone() })
-            .collect();
-        store::kv_set("pinned_tabs", &serde_json::to_string(&pinned).unwrap_or_default());
-    }
-
     fn toggle_pin_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.tabs.get(index).is_some_and(|t| t.base_key.is_some()) {
             return;
         }
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.pinned = !tab.pinned;
-            self.save_pinned_tabs();
             self.save_session(cx);
             cx.notify();
         }

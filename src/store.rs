@@ -790,7 +790,9 @@ pub fn kv_get(key: &str) -> Option<String> {
 }
 
 pub fn kv_set(key: &str, v: &str) {
-    let _ = save_setting_json(key, &v);
+    if let Err(error) = save_setting_json(key, &v) {
+        eprintln!("streamtube: could not save {key}: {error}");
+    }
 }
 
 // ───────────────────────── subscriptions & profiles ─────────────────────────

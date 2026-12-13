@@ -85,8 +85,6 @@ pub struct Player {
     /// idle auto-expand is on: the watch page stretches the video over the
     /// window (driven by the player view's poke timer, see `idle_expand`)
     pub immersive: bool,
-    /// when the current expand started (the stretch tween runs from here)
-    pub immersive_since: Option<std::time::Instant>,
     /// video id the next loadfile must start paused for (returning to a
     /// tab that was parked/unloaded while paused); consumed by load_current
     pub start_paused_for: Option<String>,
@@ -314,7 +312,6 @@ impl Player {
             duration: 0.0,
             paused: true,
             immersive: false,
-            immersive_since: None,
             start_paused_for: None,
             buffering: false,
             seeking: false,
@@ -1213,7 +1210,6 @@ impl Player {
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
         self.immersive = false;
-        self.immersive_since = None;
         if self.start_paused_for.as_deref().is_some_and(|id| id != video.id) {
             self.start_paused_for = None;
         }

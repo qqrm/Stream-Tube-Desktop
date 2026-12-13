@@ -377,7 +377,6 @@ impl PlayerView {
                 this.player.update(cx, |p, cx| {
                     if p.immersive {
                         p.immersive = false;
-                        p.immersive_since = None;
                         cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
                     }
                 });
@@ -438,7 +437,6 @@ impl PlayerView {
                 v.player.update(cx, |p, cx| {
                     if !p.immersive {
                         p.immersive = true;
-                        p.immersive_since = Some(Instant::now());
                         cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
                     }
                 });
@@ -490,7 +488,6 @@ impl PlayerView {
             self.player.update(cx, |p, cx| {
                 if p.immersive {
                     p.immersive = false;
-                    p.immersive_since = None;
                     cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
                 }
             });
@@ -541,7 +538,6 @@ impl PlayerView {
                         v.player.update(cx, |p, cx| {
                             if !p.immersive {
                                 p.immersive = true;
-                                p.immersive_since = Some(std::time::Instant::now());
                                 cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
                             }
                         });
@@ -838,7 +834,6 @@ impl Render for PlayerView {
                         this.player.update(cx, |p, cx| {
                             if p.immersive {
                                 p.immersive = false;
-                                p.immersive_since = None;
                                 cx.emit(crate::player::controller::PlayerEvent::ImmersiveChanged);
                             }
                         });
