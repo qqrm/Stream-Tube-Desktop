@@ -1031,6 +1031,52 @@ impl Tab {
     }
 }
 
+/// Serializable playback snapshot of a watch tab: the video, its queue,
+/// where it stopped, and whether it was left paused.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SessionPlayback {
+    id: String,
+    queue: Vec<VideoItem>,
+    pos: Option<usize>,
+    time: f64,
+    paused: bool,
+}
+
+/// One document tab as persisted for session restore. Base (Essentials)
+/// tabs are not stored: they are rebuilt at startup from their specs,
+/// the persisted order and the hidden-items settings.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SessionTab {
+    route: Route,
+    pinned: bool,
+    playback: Option<SessionPlayback>,
+}
+
+/// The whole tab session, saved on every tab/navigation mutation (and
+/// periodically) so a restart reopens exactly what was left open.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SessionState {
+    tabs: Vec<SessionTab>,
+    active_route: Option<Route>,
+}
+
+const SESSION_KEY: &str = "session_tabs_v1";
+
+impl SessionState {
+    /// The playback snapshot saved for the tab showing `route`, when the
+    /// snapshot is for that very video (the saved start time may differ).
+    fn playback_for(&self, route: &Route) -> Option<&SessionPlayback> {
+        let Route::Watch { id, .. } = route else {
+            return None;
+        };
+        self.tabs
+            .iter()
+            .find(|t| AppView::same_tab_route(&t.route, route))
+            .and_then(|t| t.playback.as_ref())
+            .filter(|pb| &pb.id == id)
+    }
+}
+
 /// At most this many tabs (base tabs included); more would only hold pages
 /// nobody looks at.
 const MAX_TABS: usize = 20;
@@ -1601,6 +1647,9 @@ impl AppView {
         }));
         window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window, cx);
+            if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                let _ = app.update(cx, |a, cx| a.save_session(cx));
+            }
             if hide_to_tray(window) {
                 return false;
             }
@@ -1630,11 +1679,34 @@ impl AppView {
         // channel handles are not routable locally; resolve them after the
         // window is up (the running-instance path does the same in main.rs)
         let resolve_launch = arg_route.is_none() && (launch_arg.contains("youtube.com/") || launch_arg.contains("youtu.be/"));
-        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
+        let mut start = arg_route.clone().unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
             "subscriptions" => Route::Subscriptions,
             "history" => Route::History,
             _ => Route::Home,
         });
+        // restore the previous session: the tab that was active comes
+        // back active — with its video, queue and place — unless a
+        // launch link says otherwise
+        let session = Self::load_session();
+        if arg_route.is_none() {
+            if let Some(s) = &session {
+                if let Some(ar) = &s.active_route {
+                    start = ar.clone();
+                }
+                let pb = s.playback_for(&start).cloned();
+                if let (Route::Watch { id, start: start_at, .. }, Some(pb)) = (&mut start, pb) {
+                    if pb.time > 1.0 {
+                        *start_at = Some(pb.time);
+                    }
+                    if pb.queue.iter().any(|v| v.id == *id) {
+                        p.update(cx, |pl, _| pl.replace_queue(pb.queue.clone(), pb.pos));
+                    }
+                    if pb.paused {
+                        p.update(cx, |pl, _| pl.start_paused_for = Some(id.clone()));
+                    }
+                }
+            }
+        }
         crate::perf::mark("app shell");
         let page = build_page(&start, window, cx);
         super::history::refresh_current(cx, false);
@@ -1688,28 +1760,59 @@ impl AppView {
                 .detach();
             }
         }
-        let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
         let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
         let mut next_tab_id = 1u64;
-        for r in pinned_routes {
-            if tabs.len() >= MAX_TABS.saturating_sub(1) {
-                break;
+        // the saved session's document tabs come back first (routes,
+        // pinned flags, watch playback snapshots); without a session the
+        // pinned-tabs list is the fallback, as before
+        match &session {
+            Some(s) if !s.tabs.is_empty() => {
+                let (restored, next) = Self::tabs_from_session(s, next_tab_id);
+                tabs = restored;
+                next_tab_id = next;
             }
-            // first occurrence wins; later duplicates collapse into it
-            if tabs.iter().any(|t| Self::same_tab_route(&t.route, &r)) {
-                continue;
+            _ => {
+                let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
+                for r in pinned_routes {
+                    if tabs.len() >= MAX_TABS.saturating_sub(1) {
+                        break;
+                    }
+                    // first occurrence wins; later duplicates collapse into it
+                    if tabs.iter().any(|t| Self::same_tab_route(&t.route, &r)) {
+                        continue;
+                    }
+                    tabs.push(Tab::new(next_tab_id, r, true));
+                    next_tab_id += 1;
+                }
             }
-            tabs.push(Tab::new(next_tab_id, r, true));
-            next_tab_id += 1;
         }
-        let mut first = Tab::new(next_tab_id, start.clone(), false);
-        if independent_tab_playback { first.player = Some(p.clone()); }
-        let active_id = first.id;
-        next_tab_id += 1;
-        tabs.push(first);
+        // the starting tab: when the restored session already has it open,
+        // that tab is the active one; otherwise a fresh start tab is added
+        let active_id = if session.is_some() {
+            if let Some(pos) = tabs.iter().position(|t| Self::same_tab_route(&t.route, &start)) {
+                if independent_tab_playback {
+                    tabs[pos].player = Some(p.clone());
+                }
+                tabs[pos].id
+            } else {
+                let mut first = Tab::new(next_tab_id, start.clone(), false);
+                next_tab_id += 1;
+                if independent_tab_playback { first.player = Some(p.clone()); }
+                let id = first.id;
+                tabs.push(first);
+                id
+            }
+        } else {
+            let mut first = Tab::new(next_tab_id, start.clone(), false);
+            if independent_tab_playback { first.player = Some(p.clone()); }
+            let id = first.id;
+            next_tab_id += 1;
+            tabs.push(first);
+            id
+        };
         // Zen essentials: the fixed destinations are real tabs at the front
         // of the list (restored pinned tabs with the same route are absorbed)
         if store::settings_snapshot().vertical_tabs {
@@ -1737,6 +1840,9 @@ impl AppView {
             cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
             let alive = this.update(cx, |this, cx| {
                 this.unload_idle_tabs(cx);
+                // keep the saved session current (playback position moves
+                // between mutations; this also covers a hard kill)
+                this.save_session(cx);
                 true
             });
             if !matches!(alive, Ok(true)) {
@@ -2355,6 +2461,7 @@ impl AppView {
         self.forward.clear();
         window.set_window_title(&format!("{} - BetterTube", self.route.title()));
         window.focus(&self.focus, cx);
+        self.save_session(cx);
         cx.notify();
     }
 
@@ -2410,6 +2517,7 @@ impl AppView {
             self.switch_tab(at, window, cx);
         } else {
             // no toast: the tab appearing in the panel is the feedback
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -2536,6 +2644,7 @@ impl AppView {
         }
         window.set_window_title(&format!("{} - BetterTube", self.route.title()));
         window.focus(&self.focus, cx);
+        self.save_session(cx);
         cx.notify();
     }
 
@@ -2717,6 +2826,7 @@ impl AppView {
             self.go(Route::Subscriptions, window, cx);
         }
         self.save_pinned_tabs();
+        self.save_session(cx);
         cx.notify();
     }
 
@@ -2887,6 +2997,7 @@ impl AppView {
                 t.base_key = Some(static_key);
                 t.pinned = true;
                 self.save_pinned_tabs();
+                self.save_session(cx);
             }
             cx.notify();
             return;
@@ -2900,6 +3011,7 @@ impl AppView {
         let at = self.tabs.iter().position(|t| t.base_key.is_none()).unwrap_or(self.tabs.len());
         self.tabs.insert(at, tab);
         self.save_pinned_tabs();
+        self.save_session(cx);
         cx.notify();
     }
 
@@ -2983,7 +3095,78 @@ impl AppView {
             }
         });
         self.save_pinned_tabs();
+        self.save_session(cx);
         cx.notify();
+    }
+
+    fn playback_snapshot(route: &Route, ent: &Entity<Player>, cx: &App) -> Option<(String, Vec<VideoItem>, Option<usize>, f64, bool)> {
+        let Route::Watch { id, .. } = route else {
+            return None;
+        };
+        let pl = ent.read(cx);
+        pl.video.as_ref().filter(|v| &v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time, pl.paused))
+    }
+
+    /// The playback snapshot that describes tab `i` right now: the live
+    /// player for the shown tab (or a background tab's own player), else
+    /// the snapshot parked on the tab when it was left — but only while
+    /// that snapshot is still for the video the tab shows.
+    fn effective_playback(&self, i: usize, cx: &App) -> Option<(String, Vec<VideoItem>, Option<usize>, f64, bool)> {
+        let tab = &self.tabs[i];
+        let route = if i == self.active_tab { &self.route } else { &tab.route };
+        let parked = tab.playback.clone().filter(|(vid, ..)| matches!(route, Route::Watch { id, .. } if id == vid));
+        if i == self.active_tab {
+            Self::playback_snapshot(route, &player(cx), cx).or(parked)
+        } else if let Some(ent) = &tab.player {
+            Self::playback_snapshot(route, ent, cx).or(parked)
+        } else {
+            parked
+        }
+    }
+
+    /// Persist the open document tabs (routes, pinned flags, watch
+    /// playback) and which tab is active, so the next launch reopens the
+    /// session exactly as left.
+    fn save_session(&self, cx: &App) {
+        let mut tabs = Vec::new();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if tab.base_key.is_some() {
+                continue;
+            }
+            let route = if i == self.active_tab { self.route.clone() } else { tab.route.clone() };
+            let playback = self.effective_playback(i, cx).map(|(id, queue, pos, time, paused)| SessionPlayback { id, queue, pos, time, paused });
+            tabs.push(SessionTab { route, pinned: tab.pinned, playback });
+        }
+        let active_route = Some(if self.tabs[self.active_tab].base_key.is_some() {
+            self.tabs[self.active_tab].route.clone()
+        } else {
+            self.route.clone()
+        });
+        let state = SessionState { tabs, active_route };
+        store::kv_set(SESSION_KEY, &serde_json::to_string(&state).unwrap_or_default());
+    }
+
+    fn load_session() -> Option<SessionState> {
+        store::kv_get(SESSION_KEY).and_then(|s| serde_json::from_str(&s).ok())
+    }
+
+    /// Rebuild document tabs from a saved session (deduped, capped);
+    /// returns the tabs and the next free tab id.
+    fn tabs_from_session(session: &SessionState, mut next_id: u64) -> (Vec<Tab>, u64) {
+        let mut tabs: Vec<Tab> = Vec::new();
+        for st in &session.tabs {
+            if tabs.len() >= MAX_TABS.saturating_sub(1) {
+                break;
+            }
+            if tabs.iter().any(|t| Self::same_tab_route(&t.route, &st.route)) {
+                continue;
+            }
+            let mut tab = Tab::new(next_id, st.route.clone(), st.pinned);
+            next_id += 1;
+            tab.playback = st.playback.as_ref().map(|pb| (pb.id.clone(), pb.queue.clone(), pb.pos, pb.time, pb.paused));
+            tabs.push(tab);
+        }
+        (tabs, next_id)
     }
 
     fn save_pinned_tabs(&self) {
@@ -3004,6 +3187,7 @@ impl AppView {
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.pinned = !tab.pinned;
             self.save_pinned_tabs();
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -4252,6 +4436,7 @@ impl AppView {
                 }
             }
             window.set_window_title(&format!("{} - BetterTube", self.route.title()));
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -4280,6 +4465,7 @@ impl AppView {
                 }
             }
             window.set_window_title(&format!("{} - BetterTube", self.route.title()));
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -7124,6 +7310,98 @@ fn menu_checkbox(on: bool) -> Div {
                 .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
                 .shadow_sm(),
         )
+}
+
+#[cfg(test)]
+mod session_tests {
+    // no `use super::*`: it would bring GPUI's `test` macro into scope and
+    // `#[test]` would recurse into itself (see scale_tests)
+    use super::{AppView, Route, SessionPlayback, SessionState, SessionTab};
+    use crate::api::types::VideoItem;
+
+    fn watch(id: &str, start: Option<f64>) -> Route {
+        Route::Watch { id: id.to_string(), playlist: None, start }
+    }
+
+    #[test]
+    fn session_roundtrip_preserves_tabs_playback_and_active() {
+        let state = SessionState {
+            tabs: vec![
+                SessionTab { route: Route::Subscriptions, pinned: true, playback: None },
+                SessionTab {
+                    route: watch("v1", None),
+                    pinned: false,
+                    playback: Some(SessionPlayback {
+                        id: "v1".to_string(),
+                        queue: vec![VideoItem::default()],
+                        pos: Some(0),
+                        time: 42.5,
+                        paused: true,
+                    }),
+                },
+            ],
+            active_route: Some(watch("v1", None)),
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let back: SessionState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, state);
+    }
+
+    #[test]
+    fn playback_for_matches_the_video_ignoring_start_and_rejects_others() {
+        let state = SessionState {
+            tabs: vec![SessionTab {
+                route: watch("v1", None),
+                pinned: false,
+                playback: Some(SessionPlayback {
+                    id: "v1".to_string(),
+                    queue: Vec::new(),
+                    pos: None,
+                    time: 7.0,
+                    paused: false,
+                }),
+            }],
+            active_route: Some(watch("v1", None)),
+        };
+        // a different saved start still finds the same video's snapshot
+        assert_eq!(state.playback_for(&watch("v1", Some(99.0))).map(|pb| pb.time), Some(7.0));
+        // another video, and non-watch routes, have no snapshot
+        assert!(state.playback_for(&watch("v2", None)).is_none());
+        assert!(state.playback_for(&Route::Home).is_none());
+    }
+
+    #[test]
+    fn tabs_from_session_dedupes_keeps_order_and_carries_playback() {
+        let session = SessionState {
+            tabs: vec![
+                SessionTab {
+                    route: watch("v1", None),
+                    pinned: false,
+                    playback: Some(SessionPlayback {
+                        id: "v1".to_string(),
+                        queue: Vec::new(),
+                        pos: Some(2),
+                        time: 11.0,
+                        paused: true,
+                    }),
+                },
+                // same video again (start differs): collapses into the first
+                SessionTab { route: watch("v1", Some(5.0)), pinned: true, playback: None },
+                SessionTab { route: Route::History, pinned: true, playback: None },
+            ],
+            active_route: Some(Route::History),
+        };
+        let (tabs, next_id) = AppView::tabs_from_session(&session, 10);
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[0].id, 10);
+        assert_eq!(tabs[0].route, watch("v1", None));
+        assert!(!tabs[0].pinned);
+        let (_, _, pos, time, paused) = tabs[0].playback.clone().unwrap();
+        assert_eq!((pos, time, paused), (Some(2), 11.0, true));
+        assert_eq!(tabs[1].route, Route::History);
+        assert!(tabs[1].pinned);
+        assert_eq!(next_id, 12);
+    }
 }
 
 #[cfg(test)]
