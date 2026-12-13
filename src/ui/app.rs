@@ -3764,6 +3764,12 @@ impl AppView {
     /// playing tab is shown.
     fn render_tab_mini_player(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
+        // no mini-player anywhere when the user turned the behaviour off
+        // (independent background playback keeps its controls either way)
+        let s = store::settings_snapshot();
+        if !s.miniplayer_on_leave && !s.independent_tab_playback {
+            return None;
+        }
         let mut entities = vec![player(cx)];
         for e in tab_players(cx) {
             if e.entity_id() != entities[0].entity_id() {

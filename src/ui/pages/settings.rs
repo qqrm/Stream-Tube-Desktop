@@ -574,8 +574,8 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
-                "Minimize to miniplayer / Picture-in-Picture when closing a video",
-                "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.",
+                "Mini-player when leaving a video",
+                "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback and never show a mini-player",
                 switch("miniplayer-on-leave", s.miniplayer_on_leave, |s, v| s.miniplayer_on_leave = v, cx),
                 cx,
             ))
