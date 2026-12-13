@@ -1052,8 +1052,8 @@ struct SessionTab {
     playback: Option<SessionPlayback>,
 }
 
-/// The whole tab session, saved on every tab/navigation mutation (and
-/// periodically) so a restart reopens exactly what was left open.
+/// The whole tab session, saved on every tab/navigation/playback event
+/// so a restart reopens exactly what was left open.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct SessionState {
     tabs: Vec<SessionTab>,
@@ -1349,6 +1349,9 @@ pub struct AppView {
     dl_panel: bool,
     _subs: Vec<Subscription>,
     had_mini_video: bool,
+    /// last observed paused state of the current player; its transitions
+    /// are a session-save trigger (pause has no discrete player event)
+    session_paused: bool,
     /// last window-on-top state this root view applied (see `render`)
     on_top_applied: bool,
 }
@@ -1474,16 +1477,29 @@ impl AppView {
     }
 
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
-        let ended = cx.subscribe(player, |this: &mut Self, player, event: &crate::player::controller::PlayerEvent, cx| {
-            if matches!(event, crate::player::controller::PlayerEvent::Ended) {
-                this.autoplay_in_mini_player(player, cx);
+        let events = cx.subscribe(player, |this: &mut Self, player, event: &crate::player::controller::PlayerEvent, cx| {
+            use crate::player::controller::PlayerEvent;
+            match event {
+                PlayerEvent::Ended => this.autoplay_in_mini_player(player, cx),
+                PlayerEvent::Loaded | PlayerEvent::QueueChanged | PlayerEvent::Feedback => {}
+                _ => return,
             }
+            // playback state moved: persist the session on the event,
+            // not on a timer
+            this.save_session(cx);
         });
         let observed = cx.observe(player, |this: &mut Self, player, cx| {
             // pause/resume transitions reach the root only through here:
             // AppView itself is a cached child and is not re-rendered by
             // player notifies, so window-on-top must sync from the observer
             this.sync_on_top(cx);
+            // pause/resume has no discrete event of its own: persist the
+            // session on the transition, capturing position and paused
+            let paused_now = player.read(cx).paused;
+            if paused_now != this.session_paused {
+                this.session_paused = paused_now;
+                this.save_session(cx);
+            }
             let has_mini_video = Self::mini_video(player.read(cx)).is_some();
             if has_mini_video != this.had_mini_video {
                 this.had_mini_video = has_mini_video;
@@ -1495,7 +1511,7 @@ impl AppView {
                 }
             }
         });
-        Subscription::join(observed, ended)
+        Subscription::join(observed, events)
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1840,9 +1856,6 @@ impl AppView {
             cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
             let alive = this.update(cx, |this, cx| {
                 this.unload_idle_tabs(cx);
-                // keep the saved session current (playback position moves
-                // between mutations; this also covers a hard kill)
-                this.save_session(cx);
                 true
             });
             if !matches!(alive, Ok(true)) {
@@ -1856,6 +1869,7 @@ impl AppView {
             next_tab_id,
             independent_tab_playback,
             had_mini_video: false,
+            session_paused: false,
             on_top_applied: false,
             route: start,
             page,
