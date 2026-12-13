@@ -3749,8 +3749,8 @@ impl AppView {
     }
 
     /// The latest playing video as a compact player at the bottom of the
-    /// browser tab bar: title, play/pause and stop. Only the most recently
-    /// playing tab is shown; several playing tabs at once is not useful here.
+    /// browser tab bar: title, play/pause and mute. Only the most recently
+    /// playing tab is shown.
     fn render_tab_mini_player(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let mut entities = vec![player(cx)];
@@ -3759,19 +3759,19 @@ impl AppView {
                 entities.push(e);
             }
         }
-        let mut latest: Option<(Entity<Player>, String, String, String, bool)> = None;
+        let mut latest: Option<(Entity<Player>, String, String, String, bool, bool)> = None;
         for e in entities {
             let pl = e.read(cx);
             if let Some(v) = &pl.video {
                 if !pl.eof {
-                    latest = Some((e.clone(), v.id.clone(), v.title.clone(), v.channel_name.clone(), pl.paused));
+                    latest = Some((e.clone(), v.id.clone(), v.title.clone(), v.channel_name.clone(), pl.paused, pl.muted));
                 }
             }
         }
-        let (entity, vid, title, channel, paused) = latest?;
+        let (entity, vid, title, channel, paused, muted) = latest?;
         let owner = self.tab_index_for_video(&vid, cx);
         let ent_play = entity.clone();
-        let ent_stop = entity.clone();
+        let ent_mute = entity.clone();
         let mut card = div()
             .id("tab-mini-player")
             .flex()
@@ -3787,7 +3787,6 @@ impl AppView {
                     .items_center()
                     .gap_1()
                     .cursor_pointer()
-                    .child(icon(if paused { "volume-x" } else { "volume-2" }).size_3p5().text_color(if paused { p.text2 } else { p.accent }))
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(title))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(i) = owner {
@@ -3822,7 +3821,7 @@ impl AppView {
                 )
                 .child(
                     div()
-                        .id("tab-mini-stop")
+                        .id("tab-mini-mute")
                         .flex()
                         .flex_none()
                         .size(spx(26.))
@@ -3831,11 +3830,11 @@ impl AppView {
                         .rounded_md()
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.hover))
-                        .child(icon("x").size_4().text_color(p.text2))
+                        .child(icon(if muted { "volume-x" } else { "volume-2" }).size_4().text_color(p.text))
                         .on_click(move |_, _, cx| {
-                            ent_stop.update(cx, |pl, cx| pl.stop(cx));
+                            ent_mute.update(cx, |pl, cx| pl.toggle_mute_with_feedback(cx));
                         }),
-                ),
+                )
         );
         Some(card.into_any_element())
     }
@@ -4786,7 +4785,7 @@ impl AppView {
                         div()
                             .flex()
                             .flex_1()
-                            .h_10()
+                            .h_8()
                             .items_center()
                             .pl_4()
                             .rounded_l_full()
@@ -4802,7 +4801,7 @@ impl AppView {
                             .items_center()
                             .justify_center()
                             .w(spx(64.))
-                            .h_10()
+                            .h_8()
                             .rounded_r_full()
                             .border_1()
                             .border_l_0()
@@ -4823,7 +4822,7 @@ impl AppView {
                                     .id("suggestions")
                                     .when(cfg!(target_os = "linux"), |d| d.occlude())
                                     .absolute()
-                                    .top(spx(44.))
+                                    .top(spx(36.))
                                     .left_0()
                                     .right(spx(64.))
                                     .py_2()
