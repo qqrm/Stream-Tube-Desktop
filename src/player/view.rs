@@ -321,6 +321,9 @@ pub struct PlayerView {
     /// shown in the picture-in-picture window
     pub pip: bool,
     show_until: Instant,
+    /// last pointer activity (poke); immersive enters on its own shorter
+    /// clock than the controls-hide timer
+    last_poke_at: Instant,
     hovering: bool,
     menu: Option<Menu>,
     /// the whole player, measured each frame (captions sit above the controls)
@@ -390,7 +393,10 @@ impl PlayerView {
                 if !v.root_bounds.get().contains(&v.last_pos.get()) {
                     return;
                 }
-                if Instant::now() < v.show_until {
+                // stretch sooner than the controls fade: ~1.2s of stillness
+                // over the video is enough, the controls catch up on their
+                // own timer
+                if v.last_poke_at.elapsed() < Duration::from_millis(1200) {
                     return;
                 }
                 let s = store::settings_snapshot();
@@ -424,6 +430,7 @@ impl PlayerView {
             mini,
             pip: false,
             show_until: Instant::now() + Duration::from_secs(3),
+            last_poke_at: Instant::now(),
             hovering: false,
             menu: None,
             root_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -463,6 +470,7 @@ impl PlayerView {
             });
         }
         let hide = Duration::from_millis(store::settings_snapshot().controls_hide_ms.max(800));
+        self.last_poke_at = Instant::now();
         self.show_until = Instant::now() + hide;
         cx.notify();
         let until = self.show_until;
