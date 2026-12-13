@@ -97,6 +97,23 @@ enum LogoDrag {
     Moving,
 }
 
+/// One critically damped spring advance (response ≈230 ms): semi-implicit
+/// Euler substepped to ≤8 ms for stability at any frame dt. Critical
+/// damping reaches the target monotonically — no overshoot to jostle
+/// against the sibling overlay. Reversing the target mid-flight preserves
+/// position and velocity, so the slide redirects instead of restarting.
+fn spring_step(mut pos: f32, mut vel: f32, target: f32, dt: f32) -> (f32, f32) {
+    const OMEGA: f32 = 27.0;
+    let steps = ((dt / 0.008).ceil() as u32).max(1);
+    let h = dt / steps as f32;
+    for _ in 0..steps {
+        let a = OMEGA * OMEGA * (target - pos) - 2.0 * OMEGA * vel;
+        vel += a * h;
+        pos += vel * h;
+    }
+    (pos, vel)
+}
+
 /// Drag state for reordering base tabs in the panel by dragging a row.
 #[derive(Clone, Copy, Default)]
 struct PanelTabDrag {
@@ -1353,6 +1370,15 @@ pub struct AppView {
     /// last observed paused state of the current player; its transitions
     /// are a session-save trigger (pause has no discrete player event)
     session_paused: bool,
+    /// overlay chrome springs (auto-hide panel + topbar): progress
+    /// 0 = hidden, 1 = shown, stepped once per render from wall-clock
+    /// elapsed. Owned here, not in per-element keyed state, so element
+    /// remounts cannot reset an in-flight slide.
+    chrome_panel_pos: f32,
+    chrome_panel_vel: f32,
+    chrome_topbar_pos: f32,
+    chrome_topbar_vel: f32,
+    chrome_last_step: std::time::Instant,
     /// last window-on-top state this root view applied (see `render`)
     on_top_applied: bool,
 }
@@ -1890,6 +1916,11 @@ impl AppView {
             independent_tab_playback,
             had_mini_video: false,
             session_paused: false,
+            chrome_panel_pos: 0.0,
+            chrome_panel_vel: 0.0,
+            chrome_topbar_pos: 0.0,
+            chrome_topbar_vel: 0.0,
+            chrome_last_step: std::time::Instant::now(),
             on_top_applied: false,
             route: start,
             page,
@@ -3238,6 +3269,43 @@ impl AppView {
         s.vertical_tabs && s.panel_mode == "open" && !cx.global::<UiState>().panel_hidden && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
     }
 
+    /// Advance both overlay springs toward their logical targets
+    /// (`panel_overlay` / `topbar_overlay`) by the elapsed wall-clock
+    /// time (clamped, so a backgrounded window cannot jump). Called at
+    /// the top of both overlay renders; the second call in a frame sees
+    /// ~zero elapsed and no-ops. While either spring is unsettled the
+    /// next frame is requested, so a slide never freezes mid-flight
+    /// waiting for unrelated input to trigger a render.
+    fn step_chrome_springs(&mut self, window: &mut Window, cx: &App) {
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.chrome_last_step).as_secs_f32().clamp(0.0, 0.05);
+        self.chrome_last_step = now;
+        if dt <= 0.0 {
+            return;
+        }
+        let ui = cx.global::<UiState>();
+        let panel_target = if ui.panel_overlay { 1.0 } else { 0.0 };
+        let topbar_target = if ui.topbar_overlay { 1.0 } else { 0.0 };
+        let (pos, vel) = spring_step(self.chrome_panel_pos, self.chrome_panel_vel, panel_target, dt);
+        self.chrome_panel_pos = pos;
+        self.chrome_panel_vel = vel;
+        let (pos, vel) = spring_step(self.chrome_topbar_pos, self.chrome_topbar_vel, topbar_target, dt);
+        self.chrome_topbar_pos = pos;
+        self.chrome_topbar_vel = vel;
+        let settled = |pos: f32, vel: f32, target: f32| (pos - target).abs() < 0.001 && vel.abs() < 0.01;
+        if settled(self.chrome_panel_pos, self.chrome_panel_vel, panel_target) {
+            self.chrome_panel_pos = panel_target;
+            self.chrome_panel_vel = 0.0;
+        }
+        if settled(self.chrome_topbar_pos, self.chrome_topbar_vel, topbar_target) {
+            self.chrome_topbar_pos = topbar_target;
+            self.chrome_topbar_vel = 0.0;
+        }
+        if !settled(self.chrome_panel_pos, self.chrome_panel_vel, panel_target) || !settled(self.chrome_topbar_pos, self.chrome_topbar_vel, topbar_target) {
+            window.request_animation_frame();
+        }
+    }
+
     fn set_topbar_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
         let (hide_gen, was_visible) = {
             let ui = cx.global_mut::<UiState>();
@@ -4226,33 +4294,34 @@ impl AppView {
     /// While a video fills the window, the top bar is an overlay: a strip
     /// at the top edge slides it in over the video on hover.
     fn render_topbar_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.step_chrome_springs(window, cx);
         if !cx.global::<UiState>().idle_immersive {
             return None;
         }
-        let shown = cx.global::<UiState>().topbar_overlay;
+        // same spring dynamics as the panel slide, so the two overlays
+        // travel together instead of racing different clocks; the zone
+        // grows continuously with progress (14px trigger strip hidden,
+        // 44px bar shown) instead of jumping between heights
+        let pos = self.chrome_topbar_pos.clamp(0.0, 1.0);
         let mut zone = div()
             .id("topbar-auto-zone")
             .absolute()
             .top_0()
             .left_0()
             .right_0()
-            .h(if shown { spx(44.) } else { spx(14.) })
+            .h(spx((44. * pos).max(14.)))
             .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_topbar_overlay(*hovered, cx)));
-        if shown {
+        if pos > 0.002 || cx.global::<UiState>().topbar_overlay {
             let bar = self.render_topbar(window, cx);
             zone = zone.child(
                 div()
                     .id("topbar-auto")
                     .relative()
-                    .h_full()
+                    .h(spx(44.))
+                    .top(spx(-44. * (1. - pos)))
                     .shadow_lg()
-                    .child(bar)
-                    .with_animation(
-                        "topbar-auto-in",
-                        Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),
-                        |d, t| d.top(spx(-44. * (1. - t))),
-                    ),
+                    .child(bar),
             );
         }
         Some(zone.into_any_element())
@@ -4260,10 +4329,11 @@ impl AppView {
 
     /// Auto-hide mode: an invisible strip at the left edge; hovering it (or
     /// the panel it reveals) slides the expanded panel in over the page.
-    /// The slide is a target-driven spring sampled every render (Base
-    /// Motion), so reversing direction mid-flight keeps position and
-    /// velocity instead of restarting a one-shot clock.
+    /// The slide is a target-driven spring owned by AppView (see
+    /// `step_chrome_springs`), so reversing direction mid-flight keeps
+    /// position and velocity, and remounts cannot reset it.
     fn render_panel_auto_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.step_chrome_springs(window, cx);
         let s = store::settings_snapshot();
         // auto-hide mode, or a playing-full video (where the docked panel
         // is hidden by the shell and only the overlay can appear)
@@ -4271,23 +4341,19 @@ impl AppView {
         if !s.vertical_tabs || (s.panel_mode != "auto" && !playing_full) || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
             return None;
         }
-        let presented = cx.global::<UiState>().panel_overlay;
         let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         let pw = (232. * scale).max(168.);
-        let x = gpui_kit::base::spring(
-            "panel-auto-x",
-            if presented { 0. } else { -pw },
-            gpui_kit::base::Spring::new(std::time::Duration::from_millis(340)).with_epsilon(1.0),
-            window,
-            cx,
-        );
-        let show_panel = presented || x > -pw + 0.5;
+        let pos = self.chrome_panel_pos.clamp(0.0, 1.0);
+        let x = -pw * (1.0 - pos);
         let mut zone = div()
             .id("panel-auto-zone")
             .absolute()
             .left_0()
             .bottom_0()
-            .w(if show_panel { spx(360.) } else { spx(56.) })
+            // continuous with the slide: a 56px trigger strip when hidden,
+            // the panel's width plus a hover margin once shown — no abrupt
+            // zone jump for the pointer to fall out of mid-gesture
+            .w(spx((pw * pos + 64.).max(56.)))
             // block hover/clicks from reaching the page under the panel
             .occlude()
             .on_mouse_move(cx.listener(|_, ev: &MouseMoveEvent, _, cx| {
@@ -4307,7 +4373,7 @@ impl AppView {
                 .relative()
                 .left(px(x))
                 .h_full()
-                .when(show_panel, |d| d.shadow_2xl())
+                .when(pos > 0.02, |d| d.shadow_2xl())
                 .child(panel),
         );
         Some(zone.into_any_element())
@@ -7435,6 +7501,46 @@ mod session_tests {
         assert_eq!(tabs[1].route, Route::History);
         assert!(tabs[1].pinned);
         assert_eq!(next_id, 12);
+    }
+}
+
+#[cfg(test)]
+mod chrome_tests {
+    // no `use super::*`: it would bring GPUI's `test` macro into scope and
+    // `#[test]` would recurse into itself (see scale_tests)
+    use super::spring_step;
+
+    #[test]
+    fn overlay_spring_reaches_target_monotonically_without_overshoot() {
+        let (mut pos, mut vel) = (0.0f32, 0.0f32);
+        for _ in 0..120 {
+            let (p, v) = spring_step(pos, vel, 1.0, 1.0 / 60.0);
+            assert!(p.is_finite() && v.is_finite());
+            assert!(p >= pos - 1e-6, "critical damping never moves backwards");
+            assert!(p <= 1.001, "no overshoot past the target");
+            pos = p;
+            vel = v;
+        }
+        assert!((pos - 1.0).abs() < 0.001, "settles on target, pos={pos}");
+    }
+
+    #[test]
+    fn overlay_spring_reverses_mid_flight_and_returns() {
+        // fly halfway in, then reverse: it should keep its velocity briefly,
+        // come back, and settle at 0 without NaN or runaway values
+        let (mut pos, mut vel) = (0.0f32, 0.0f32);
+        for _ in 0..6 {
+            (pos, vel) = spring_step(pos, vel, 1.0, 1.0 / 60.0);
+        }
+        assert!(pos > 0.2 && pos < 0.9, "mid-flight, pos={pos}");
+        let mut peak = pos;
+        for _ in 0..180 {
+            (pos, vel) = spring_step(pos, vel, 0.0, 1.0 / 60.0);
+            assert!(pos.is_finite() && vel.is_finite());
+            peak = peak.max(pos);
+        }
+        assert!(peak < 1.0);
+        assert!(pos.abs() < 0.001, "settles back at 0, pos={pos}");
     }
 }
 
