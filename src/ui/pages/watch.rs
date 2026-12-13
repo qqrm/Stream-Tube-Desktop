@@ -78,6 +78,8 @@ pub struct WatchPage {
     /// repaints the chapters panel when playback moves into another chapter
     chapters_ticker: Option<Task<()>>,
     chapters_shown: Option<usize>,
+    /// when the playing-full layout last engaged (grow animation clock)
+    full_since: Option<std::time::Instant>,
     _sub: Subscription,
     _music: Subscription,
 }
@@ -218,6 +220,7 @@ impl WatchPage {
             fullscreen_chat: false,
             chapters_ticker: None,
             chapters_shown: None,
+            full_since: None,
             _sub: sub,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|_, cx| cx.notify()),
         };
@@ -2162,6 +2165,13 @@ impl Render for WatchPage {
         if ui.idle_immersive != immersive {
             cx.global_mut::<UiState>().idle_immersive = immersive;
         }
+        if immersive {
+            if self.full_since.is_none() {
+                self.full_since = Some(std::time::Instant::now());
+            }
+        } else {
+            self.full_since = None;
+        }
         // infinite scroll: comments, then related
         if !immersive && near_bottom(&self.scroll, 600.0) {
             if let Some(Load::Ready(c)) = &self.comments {
@@ -2284,8 +2294,10 @@ impl Render for WatchPage {
             } else {
                 0.
             };
-            let since = crate::player::controller::player(cx).read(cx).immersive_since;
-            let raw_t = since.map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.)).unwrap_or(1.);
+            let raw_t = self
+                .full_since
+                .map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.))
+                .unwrap_or(1.);
             let t = ease_out_quint()(raw_t);
             let enter = div()
                 .ml(px(nx * (1. - t)))
