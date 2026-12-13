@@ -431,6 +431,9 @@ impl PlayerView {
                     return;
                 }
                 v.immersive_shown = true;
+                // expanded video shows the picture only: expire the controls
+                // now instead of letting them linger over the stretch
+                v.show_until = Instant::now();
                 cx.hide_cursor_until_mouse_moves();
                 v.player.update(cx, |p, cx| {
                     if !p.immersive {
@@ -534,6 +537,7 @@ impl PlayerView {
                         && !v.immersive_shown
                     {
                         v.immersive_shown = true;
+                        v.show_until = Instant::now();
                         v.player.update(cx, |p, cx| {
                             if !p.immersive {
                                 p.immersive = true;
