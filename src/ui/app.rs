@@ -1463,7 +1463,7 @@ impl AppView {
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) || player(cx) != playback {
             return;
         }
-        if !store::settings_snapshot().autoplay_next {
+        if !store::settings_snapshot().autoplay_next || !store::settings_snapshot().miniplayer_on_leave {
             return;
         }
         let p = playback.read(cx);
@@ -1570,6 +1570,13 @@ impl AppView {
                 store::update_settings(|s| s.panel_mode = "open".to_string());
             }
             store::kv_set("panel_auto_migrated_v1", "1");
+        }
+        // the floating mini-player is opt-in now: it used to be the code
+        // default, so existing profiles carry it on without ever choosing
+        // it. Turn it off once; the Settings switch is the way back on.
+        if store::kv_get("miniplayer_off_by_default_v1").is_none() {
+            store::update_settings(|s| s.miniplayer_on_leave = false);
+            store::kv_set("miniplayer_off_by_default_v1", "1");
         }
         let panel_hidden = store::kv_get("left_panel_hidden").and_then(|s| s.parse().ok()).unwrap_or(false);
         cx.set_global(UiState { sidebar_open, panel_hidden, ..Default::default() });
@@ -6107,6 +6114,11 @@ impl AppView {
 
     fn render_mini_player(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if crate::ui::pip::owner(cx).as_ref() == Some(&player(cx)) || super::music::on(cx) {
+            return None;
+        }
+        // opt-in behaviour: without the Settings switch (or a deliberate
+        // Miniplayer action this session) the floating window never appears
+        if !store::settings_snapshot().miniplayer_on_leave && !self.explicit_miniplayer {
             return None;
         }
         let p = pal(cx);

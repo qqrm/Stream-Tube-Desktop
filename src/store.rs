@@ -348,7 +348,9 @@ impl Default for Settings {
             ipv4_only: true,
             background_play: true,
             independent_tab_playback: false,
-            miniplayer_on_leave: true,
+            // opt-in: leaving a video stops it instead of popping a floating
+            // mini-player into the corner; Settings turns the behaviour on
+            miniplayer_on_leave: false,
             ambient_mode: true,
             shorts_in_player: false,
             shorts_autoadvance: false,
@@ -1798,13 +1800,13 @@ mod settings_tests {
     }
 
     #[test]
-    fn miniplayer_on_leave_defaults_to_on_and_round_trips() {
+    fn miniplayer_on_leave_defaults_to_off_and_round_trips() {
         let old = settings_from_value(serde_json::json!({}));
-        assert!(old.miniplayer_on_leave);
+        assert!(!old.miniplayer_on_leave);
 
-        let off = Settings { miniplayer_on_leave: false, ..old };
-        let restored = settings_from_value(serde_json::to_value(off).unwrap());
-        assert!(!restored.miniplayer_on_leave);
+        let on = Settings { miniplayer_on_leave: true, ..old };
+        let restored = settings_from_value(serde_json::to_value(on).unwrap());
+        assert!(restored.miniplayer_on_leave);
     }
 
     #[test]
