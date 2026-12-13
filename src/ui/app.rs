@@ -72,6 +72,9 @@ pub struct UiState {
     pub topbar_overlay: bool,
     /// generation counter cancelling stale topbar-overlay timers
     pub topbar_hide_gen: u64,
+    /// pointer is currently over the topbar overlay zone (hover state,
+    /// distinct from the shown state used for the slide)
+    pub topbar_hovered: bool,
     /// last pointer x over the auto-hide zone (exit direction for the delay)
     pub panel_last_x: f32,
     /// the whole left panel is hidden (the panel button's show/hide state;
@@ -2941,6 +2944,7 @@ impl AppView {
         let (hide_gen, was_visible) = {
             let ui = cx.global_mut::<UiState>();
             ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+            ui.topbar_hovered = visible;
             (ui.topbar_hide_gen, ui.topbar_overlay)
         };
         if visible {
@@ -2967,7 +2971,7 @@ impl AppView {
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
             let _ = this.update(cx, |_, cx| {
                 let ui = cx.global_mut::<UiState>();
-                if ui.topbar_hide_gen == hide_gen && ui.topbar_overlay {
+                if ui.topbar_hide_gen == hide_gen && ui.topbar_overlay && !ui.panel_overlay {
                     ui.topbar_overlay = false;
                     cx.notify();
                 }
@@ -3000,6 +3004,9 @@ impl AppView {
                     let ui = cx.global_mut::<UiState>();
                     if ui.panel_hide_gen == hide_gen && !ui.panel_overlay {
                         ui.panel_overlay = true;
+                        // the side panel never appears without the top bar
+                        ui.topbar_overlay = true;
+                        ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
                         cx.notify();
                     }
                 });
@@ -3024,6 +3031,17 @@ impl AppView {
                 let ui = cx.global_mut::<UiState>();
                 if ui.panel_hide_gen == hide_gen && ui.panel_overlay {
                     ui.panel_overlay = false;
+                    // cancel the top bar's own timers; it goes away with
+                    // the panel below, not before it
+                    ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+                    cx.notify();
+                }
+            });
+            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<UiState>();
+                if !ui.panel_overlay && !ui.topbar_hovered {
+                    ui.topbar_overlay = false;
                     cx.notify();
                 }
             });
@@ -3789,7 +3807,6 @@ impl AppView {
             .id("panel-auto-zone")
             .absolute()
             .left_0()
-            .top(spx(44.))
             .bottom_0()
             .w(if show_panel { spx(360.) } else { spx(56.) })
             // block hover/clicks from reaching the page under the panel
@@ -3798,6 +3815,10 @@ impl AppView {
                 cx.global_mut::<UiState>().panel_last_x = f32::from(ev.position.x);
             }))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_panel_overlay(*hovered, cx)));
+        // While a video fills the window the top bar is hidden, so the
+        // panel zone extends to the very top (the topbar overlay, which
+        // always appears together with it, paints over the corner).
+        zone = if playing_full { zone.top_0() } else { zone.top(spx(44.)) };
         // Keep the panel mounted even when fully slid out (x == -pw, off the
         // left edge): unmounting it would reset the tab list's scroll to top.
         let panel = self.render_left_panel(true, cx);

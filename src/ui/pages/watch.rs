@@ -78,8 +78,6 @@ pub struct WatchPage {
     /// repaints the chapters panel when playback moves into another chapter
     chapters_ticker: Option<Task<()>>,
     chapters_shown: Option<usize>,
-    /// when the playing-full layout last engaged (grow animation clock)
-    full_since: Option<std::time::Instant>,
     _sub: Subscription,
     _music: Subscription,
 }
@@ -220,7 +218,6 @@ impl WatchPage {
             fullscreen_chat: false,
             chapters_ticker: None,
             chapters_shown: None,
-            full_since: None,
             _sub: sub,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|_, cx| cx.notify()),
         };
@@ -2165,13 +2162,6 @@ impl Render for WatchPage {
         if ui.idle_immersive != immersive {
             cx.global_mut::<UiState>().idle_immersive = immersive;
         }
-        if immersive {
-            if self.full_since.is_none() {
-                self.full_since = Some(std::time::Instant::now());
-            }
-        } else {
-            self.full_since = None;
-        }
         // infinite scroll: comments, then related
         if !immersive && near_bottom(&self.scroll, 600.0) {
             if let Some(Load::Ready(c)) = &self.comments {
@@ -2283,27 +2273,14 @@ impl Render for WatchPage {
         // entering animates from the normal player box, leaving (pointer
         // activity or pause) restores the page layout at once
         if immersive {
-            let (nw, nh) = (f32::from(primary_w), f32::from(player_h));
-            // the shell chrome is hidden while immersive, so the video gets
-            // the whole window minus a small margin (the aspect mode keeps
-            // it uncropped inside this box)
-            let fh = f32::from(vp.height).max(nh);
-            let fw = f32::from(vp.width);
-            let nx = if two_col {
-                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(0.)
-            } else {
-                0.
-            };
-            let raw_t = self
-                .full_since
-                .map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.))
-                .unwrap_or(1.);
-            let t = ease_out_quint()(raw_t);
+            // No grow animation: resizing the player box every frame made
+            // playback start visibly jerky (slot surface + whole-window
+            // relayout per frame). The video simply is full-window while
+            // playing; pause restores the page layout at once. The aspect
+            // mode keeps the picture uncropped inside this box.
             let enter = div()
-                .ml(px(nx * (1. - t)))
-                .mt(px(0.))
-                .w(px(nw + (fw - nw) * t))
-                .h(px(nh + (fh - nh) * t))
+                .w(px(f32::from(vp.width)))
+                .h(px(f32::from(vp.height)))
                 .flex_none()
                 .bg(black())
                 .child(crate::ui::slot::player_slot(cx));
