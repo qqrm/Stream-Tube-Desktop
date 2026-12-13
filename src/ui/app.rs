@@ -3444,6 +3444,7 @@ impl AppView {
         let drag_from = drag.id.and_then(|did| self.tabs.iter().position(|t| t.id == did));
         let drag_to = drag_from.map(|from| self.base_drag_insert_pos(from, drag.start_y, drag.cur_y));
         let row_pitch = Self::base_row_pitch();
+        let base_count = self.tabs.iter().take_while(|t| t.base_key.is_some()).count();
         for i in 0..self.tabs.len() {
             let active = i == self.active_tab;
             let pinned = self.tabs[i].pinned;
@@ -3497,7 +3498,16 @@ impl AppView {
                 } else {
                     let drag = drag_state.get();
                     let dragged = drag.id == Some(id);
-                    let dy = if dragged { drag.cur_y - drag.start_y } else { 0. };
+                    // the ghost itself stops at the block's edges: a base
+                    // tab cannot be dragged above or below the block
+                    let dy = if dragged {
+                        (drag.cur_y - drag.start_y).clamp(
+                            -(i as f32) * row_pitch,
+                            ((base_count - 1).saturating_sub(i) as f32) * row_pitch,
+                        )
+                    } else {
+                        0.
+                    };
                     // neighbours slide aside with a spring while dragging
                     let shift = if drag_active && !dragged {
                         let target = match (drag_from, drag_to) {
