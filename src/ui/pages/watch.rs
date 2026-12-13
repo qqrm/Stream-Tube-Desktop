@@ -2236,7 +2236,11 @@ impl Render for WatchPage {
             return self.render_now_playing(cx);
         }
         let vp = ui.viewport;
-        let avail = vp.width - spx(48.);
+        // Layout inside the page area: the docked left panel takes its
+        // share of the window, so the full viewport width would overflow
+        // the content (clipping the player's right-side controls).
+        let cw = ui.content_width.max(spx(320.));
+        let avail = cw;
         let side_w = spx(402.);
         let two_col = avail > spx(1000.);
         // the main column grows with the window, as long as the player still fits
@@ -2245,7 +2249,7 @@ impl Render for WatchPage {
         let primary_w = if two_col { (avail - side_w - spx(24.)).min(max_primary) } else { avail };
         let full_height = theater && settings.theater_full_height;
         let player_h = if theater {
-            (vp.width * (9. / 16.)).min(vp.height - spx(56. + 120.))
+            (cw * (9. / 16.)).min(vp.height - spx(56. + 120.))
         } else {
             primary_w * (9. / 16.)
         };
@@ -2332,7 +2336,7 @@ impl Render for WatchPage {
                 h
             });
         let player_box = div()
-            .w(if theater { vp.width } else { primary_w })
+            .w(if theater { cw } else { primary_w })
             .h(player_h)
             .flex_none()
             .when(theater, |d| d.bg(black()))

@@ -325,6 +325,9 @@ pub struct PlayerView {
     menu: Option<Menu>,
     /// the whole player, measured each frame (captions sit above the controls)
     root_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// last pointer position over the player (idle detection; the hover
+    /// flag alone proved unreliable when the view is drawn via the slot)
+    last_pos: Rc<Cell<Point<Pixels>>>,
     menu_closed_at: std::time::Instant,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     vol_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -381,7 +384,10 @@ impl PlayerView {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let alive = this.update(cx, |v, cx| {
-                if v.mini || v.pip || v.immersive_shown || !v.hovering || v.menu.is_some() || v.drag_seek.is_some() {
+                if v.mini || v.pip || v.immersive_shown || v.menu.is_some() || v.drag_seek.is_some() {
+                    return;
+                }
+                if !v.root_bounds.get().contains(&v.last_pos.get()) {
                     return;
                 }
                 if Instant::now() < v.show_until {
@@ -421,6 +427,7 @@ impl PlayerView {
             hovering: false,
             menu: None,
             root_bounds: Rc::new(Cell::new(Bounds::default())),
+            last_pos: Rc::new(Cell::new(Point::default())),
             menu_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             seek_bounds: Rc::new(Cell::new(Bounds::default())),
             vol_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -804,6 +811,7 @@ impl Render for PlayerView {
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                this.last_pos.set(ev.position);
                 // the button was let go somewhere we didn't see
                 if ev.pressed_button != Some(MouseButton::Left) {
                     this.finish_pointer_press(cx);

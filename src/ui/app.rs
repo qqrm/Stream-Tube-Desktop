@@ -3003,9 +3003,7 @@ impl AppView {
     /// the sidebar to its rail and back; in drawer contexts it toggles
     /// the drawer.
     fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu_is_drawer(window) {
-            self.drawer_open ^= true;
-        } else if store::settings_snapshot().vertical_tabs {
+        if store::settings_snapshot().vertical_tabs && window.viewport_size().width >= spx(NO_SIDEBAR_BELOW) {
             // The button shows/hides the docked side panel. In auto-hide
             // mode the panel is invisibly armed at rest, so a press docks
             // it (back to the side panel) instead of hiding the trigger;
@@ -3025,6 +3023,8 @@ impl AppView {
                 cx.global_mut::<UiState>().panel_overlay = false;
                 store::kv_set("left_panel_hidden", "true");
             }
+        } else if self.menu_is_drawer(window) {
+            self.drawer_open ^= true;
         } else {
             // classic sidebar: the toggle collapses it to the rail and back
             let open = {
