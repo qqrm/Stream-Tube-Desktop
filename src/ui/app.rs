@@ -2909,13 +2909,38 @@ impl AppView {
     }
 
     /// Where a dragged base tab would land, clamped inside the base block.
-    fn base_drag_insert_pos(&self, from: usize, start_y: f32, cur_y: f32) -> usize {
-        let base_count = self.tabs.iter().take_while(|t| t.base_key.is_some()).count();
+    fn drag_insert_pos(from: usize, base_count: usize, pitch: f32, start_y: f32, cur_y: f32) -> usize {
         if base_count == 0 {
             return from;
         }
-        let steps = ((cur_y - start_y) / Self::base_row_pitch()).round() as i32;
+        let steps = ((cur_y - start_y) / pitch).round() as i32;
         (from as i32 + steps).clamp(0, base_count as i32 - 1) as usize
+    }
+
+    fn base_drag_insert_pos(&self, from: usize, start_y: f32, cur_y: f32) -> usize {
+        let base_count = self.tabs.iter().take_while(|t| t.base_key.is_some()).count();
+        Self::drag_insert_pos(from, base_count, Self::base_row_pitch(), start_y, cur_y)
+    }
+
+    /// Move the base tab with `id` to `to` (clamped to the block); the
+    /// active tab index follows its tab. Returns true when order changed.
+    fn apply_base_reorder(tabs: &mut Vec<Tab>, active_tab: &mut usize, id: u64, to: usize) -> bool {
+        let Some(from) = tabs.iter().position(|t| t.id == id) else {
+            return false;
+        };
+        if tabs[from].base_key.is_none() {
+            return false;
+        }
+        let base_count = tabs.iter().take_while(|t| t.base_key.is_some()).count();
+        let to = to.min(base_count - 1);
+        if to == from {
+            return false;
+        }
+        let active_id = tabs[*active_tab].id;
+        let tab = tabs.remove(from);
+        tabs.insert(to, tab);
+        *active_tab = tabs.iter().position(|t| t.id == active_id).unwrap_or(0);
+        true
     }
 
     /// Move a base tab within the base block by drag distance; persists the
@@ -2928,13 +2953,9 @@ impl AppView {
             return;
         }
         let to = self.base_drag_insert_pos(from, start_y, cur_y);
-        if to == from {
+        if !Self::apply_base_reorder(&mut self.tabs, &mut self.active_tab, id, to) {
             return;
         }
-        let active_id = self.tabs[self.active_tab].id;
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        self.active_tab = self.tabs.iter().position(|t| t.id == active_id).unwrap_or(0);
         let order: Vec<String> = self.tabs.iter().filter_map(|t| t.base_key.map(|k| k.to_string())).collect();
         store::kv_set("base_tab_order", &serde_json::to_string(&order).unwrap_or_default());
         self.save_pinned_tabs();
@@ -3549,54 +3570,15 @@ impl AppView {
                                 MouseButton::Left,
                                 cx.listener({
                                     let drag_state = drag_state.clone();
-                                    move |_, ev: &MouseDownEvent, _, _| {
+                                    move |_, ev: &MouseDownEvent, _, cx| {
                                         drag_state.set(PanelTabDrag {
                                             id: Some(id),
                                             start_y: f32::from(ev.position.y),
                                             cur_y: f32::from(ev.position.y),
                                             moved: false,
                                         });
-                                    }
-                                }),
-                            )
-                            .on_mouse_move(cx.listener({
-                                let drag_state = drag_state.clone();
-                                move |_, ev: &MouseMoveEvent, _, cx| {
-                                    let mut d = drag_state.get();
-                                    if d.id == Some(id) {
-                                        d.cur_y = f32::from(ev.position.y);
-                                        if (d.cur_y - d.start_y).abs() > 6. {
-                                            d.moved = true;
-                                        }
-                                        drag_state.set(d);
+                                        // mount the capture canvas (below) right away
                                         cx.notify();
-                                    }
-                                }
-                            }))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener({
-                                    let drag_state = drag_state.clone();
-                                    move |this, _, _, cx| {
-                                        let d = drag_state.get();
-                                        if d.id == Some(id) && d.moved {
-                                            this.reorder_base_tab(id, d.start_y, d.cur_y, cx);
-                                        }
-                                    }
-                                }),
-                            )
-                            .on_mouse_up_out(
-                                MouseButton::Left,
-                                cx.listener({
-                                    let drag_state = drag_state.clone();
-                                    move |this, _, _, cx| {
-                                        let d = drag_state.get();
-                                        if d.id == Some(id) && d.moved {
-                                            this.reorder_base_tab(id, d.start_y, d.cur_y, cx);
-                                        }
-                                        if d.id == Some(id) {
-                                            drag_state.set(PanelTabDrag::default());
-                                        }
                                     }
                                 }),
                             )
@@ -3604,7 +3586,9 @@ impl AppView {
                                 let drag_state = drag_state.clone();
                                 move |this, _, window, cx| {
                                     let d = drag_state.get();
-                                    let was_moved = d.id == Some(id) && d.moved;
+                                    // any moved drag suppresses this click: the
+                                    // pointer may be released over a different row
+                                    let was_moved = d.id.is_some() && d.moved;
                                     drag_state.set(PanelTabDrag::default());
                                     if was_moved {
                                         return;
@@ -3806,6 +3790,94 @@ impl AppView {
                         .child(div().flex_1().h(px(2.)).rounded_full().bg(p.accent)),
                 );
             }
+        }
+        // Track the pointer at window level (capture phase) while the
+        // expanded rows are mounted: row-local handlers lose fast flicks
+        // that leave the row, which used to strand the drag state and eat
+        // the next click. Always mounted in expanded mode so the handlers
+        // are registered before the first press, not after it.
+        if !compact {
+            let ent_drag = drag_state.clone();
+            let ent = cx.entity().downgrade();
+            col = col.child(
+                canvas(|_, _, _| (), {
+                    let ent_drag = ent_drag.clone();
+                    let ent = ent.clone();
+                    move |_, _, window, _| {
+                        window.on_mouse_event({
+                            let ent_drag = ent_drag.clone();
+                            let ent = ent.clone();
+                            move |ev: &MouseMoveEvent, phase, _, cx| {
+                                if !phase.capture() {
+                                    return;
+                                }
+                                let mut d = ent_drag.get();
+                                if d.id.is_none() {
+                                    return;
+                                }
+                                if ev.pressed_button != Some(MouseButton::Left) {
+                                    // released outside the window between
+                                    // moves: abandon the stranded drag
+                                    ent_drag.set(PanelTabDrag::default());
+                                    if let Some(ent) = ent.upgrade() {
+                                        let _ = ent.update(cx, |_, cx| cx.notify());
+                                    }
+                                    return;
+                                }
+                                d.cur_y = f32::from(ev.position.y);
+                                if (d.cur_y - d.start_y).abs() > 6. {
+                                    d.moved = true;
+                                }
+                                ent_drag.set(d);
+                                if let Some(ent) = ent.upgrade() {
+                                    let _ = ent.update(cx, |_, cx| cx.notify());
+                                }
+                            }
+                        });
+                        window.on_mouse_event({
+                            let ent_drag = ent_drag.clone();
+                            let ent = ent.clone();
+                            move |ev: &MouseUpEvent, phase, _, cx| {
+                                if !phase.capture() || ev.button != MouseButton::Left {
+                                    return;
+                                }
+                                let d = ent_drag.get();
+                                if d.id.is_none() || !d.moved {
+                                    return;
+                                }
+                                if let Some(ent) = ent.upgrade() {
+                                    let cur_y = f32::from(ev.position.y);
+                                    let _ = ent.update(cx, |a, cx| a.reorder_base_tab(d.id.unwrap(), d.start_y, cur_y, cx));
+                                }
+                                // consume the drop: reset here and keep the
+                                // following click from switching tabs
+                                ent_drag.set(PanelTabDrag::default());
+                                cx.stop_propagation();
+                            }
+                        });
+                        window.on_mouse_event({
+                            let ent_drag = ent_drag.clone();
+                            let ent = ent.clone();
+                            move |ev: &MouseDownEvent, phase, _, cx| {
+                                if !phase.capture() || ev.button != MouseButton::Left {
+                                    return;
+                                }
+                                // a fresh press while a drag is still marked
+                                // active means the release happened outside
+                                // the window: abandon the stranded drag
+                                if ent_drag.get().id.is_some() {
+                                    ent_drag.set(PanelTabDrag::default());
+                                    if let Some(ent) = ent.upgrade() {
+                                        let _ = ent.update(cx, |_, cx| cx.notify());
+                                    }
+                                }
+                            }
+                        });
+                    }
+                })
+                .absolute()
+                .inset_0(),
+            );
         }
         col.into_any_element()
     }
@@ -7052,6 +7124,54 @@ fn menu_checkbox(on: bool) -> Div {
                 .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
                 .shadow_sm(),
         )
+}
+
+#[cfg(test)]
+mod drag_tests {
+    // no `use super::*`: it would bring GPUI's `test` macro into scope and
+    // `#[test]` would recurse into itself (see scale_tests)
+    use super::{AppView, Route, Tab};
+
+    fn tab(id: u64, base: Option<&'static str>) -> Tab {
+        let mut t = Tab::new(id, Route::Home, base.is_some());
+        t.base_key = base;
+        t
+    }
+
+    #[test]
+    fn insert_pos_clamps_inside_the_block() {
+        // 4 base tabs at pitch 42: down two rows, up past the top, snap back
+        assert_eq!(AppView::drag_insert_pos(0, 4, 42., 100., 184.), 2);
+        assert_eq!(AppView::drag_insert_pos(0, 4, 42., 100., 100. - 500.), 0);
+        assert_eq!(AppView::drag_insert_pos(3, 4, 42., 100., 600.), 3);
+        assert_eq!(AppView::drag_insert_pos(1, 4, 42., 100., 110.), 1);
+        assert_eq!(AppView::drag_insert_pos(2, 4, 42., 200., 158.), 1);
+    }
+
+    #[test]
+    fn reordering_a_non_active_base_tab_keeps_the_active_one() {
+        let mut tabs = vec![
+            tab(1, Some("subscriptions")),
+            tab(2, Some("home")),
+            tab(3, Some("shorts")),
+            tab(4, Some("history")),
+            tab(5, None),
+        ];
+        let mut active = 0usize; // Subscriptions is the active tab
+        // drag Shorts (id 3, index 2) to the top: active follows Subscriptions
+        assert!(AppView::apply_base_reorder(&mut tabs, &mut active, 3, 0));
+        assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), vec![3, 1, 2, 4, 5]);
+        assert_eq!(active, 1);
+        assert_eq!(tabs[active].base_key, Some("subscriptions"));
+        // a document tab cannot be reordered as a base tab
+        assert!(!AppView::apply_base_reorder(&mut tabs, &mut active, 5, 0));
+        // dropping back at the same spot is a no-op
+        assert!(!AppView::apply_base_reorder(&mut tabs, &mut active, 3, 0));
+        // dragging past the bottom clamps to the last base slot
+        assert!(AppView::apply_base_reorder(&mut tabs, &mut active, 3, 99));
+        assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), vec![1, 2, 4, 3, 5]);
+        assert_eq!(active, 0);
+    }
 }
 
 #[cfg(test)]
