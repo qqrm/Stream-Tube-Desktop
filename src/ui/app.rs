@@ -4491,6 +4491,9 @@ impl AppView {
         if scroll_key && crate::ui::widgets::scroll_page_key(k, m.shift, window) {
             return;
         }
+        // keyboard playback control is activity too: reset the idle clock
+        // (and leave immersive) exactly like pointer activity does
+        self.main_view.update(cx, |v, cx| v.poke(cx));
         let p = player(cx);
         if p.read(cx).video.is_none() {
             return;

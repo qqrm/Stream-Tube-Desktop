@@ -324,6 +324,10 @@ pub struct PlayerView {
     /// last pointer activity (poke); immersive enters on its own shorter
     /// clock than the controls-hide timer
     last_poke_at: Instant,
+    /// last seen (paused, muted, volume*10, queue_pos) for detecting
+    /// interactions that change player state without pointer movement
+    /// (button clicks, keyboard) as activity for the idle watchdog
+    idle_watch_state: Option<(bool, bool, i32, i32)>,
     hovering: bool,
     menu: Option<Menu>,
     /// the whole player, measured each frame (captions sit above the controls)
@@ -387,7 +391,25 @@ impl PlayerView {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let alive = this.update(cx, |v, cx| {
-                if v.mini || v.pip || v.immersive_shown || v.menu.is_some() || v.drag_seek.is_some() {
+                if v.mini || v.pip {
+                    return;
+                }
+                // interactions that change player state without pointer
+                // movement (button clicks, keyboard) count as activity too
+                {
+                    let pl = v.player.read(cx);
+                    let cur = (pl.paused, pl.muted, (pl.volume * 10.0).round() as i32, pl.queue_pos.map(|q| q as i32).unwrap_or(-1));
+                    match v.idle_watch_state {
+                        None => v.idle_watch_state = Some(cur),
+                        Some(prev) if prev != cur => {
+                            v.idle_watch_state = Some(cur);
+                            v.poke(cx);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if v.immersive_shown || v.menu.is_some() || v.drag_seek.is_some() || v.drag_vol {
                     return;
                 }
                 if !v.root_bounds.get().contains(&v.last_pos.get()) {
@@ -431,6 +453,7 @@ impl PlayerView {
             pip: false,
             show_until: Instant::now() + Duration::from_secs(3),
             last_poke_at: Instant::now(),
+            idle_watch_state: None,
             hovering: false,
             menu: None,
             root_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -457,7 +480,7 @@ impl PlayerView {
         }
     }
 
-    fn poke(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn poke(&mut self, cx: &mut Context<Self>) {
         // any pointer activity brings the page layout back from idle auto-expand
         if self.immersive_shown {
             self.immersive_shown = false;
@@ -507,6 +530,7 @@ impl PlayerView {
                         && v.hovering
                         && v.menu.is_none()
                         && v.drag_seek.is_none()
+                        && !v.drag_vol
                         && !v.immersive_shown
                     {
                         v.immersive_shown = true;
@@ -863,6 +887,8 @@ impl Render for PlayerView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    // any press on the player is activity, even without movement
+                    this.poke(cx);
                     if this.drag_seek.is_some() || !Self::over_seek_bar(this.seek_bounds.get(), ev.position) {
                         return;
                     }
