@@ -2374,8 +2374,11 @@ impl AppView {
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        // right after the current tab, like a browser
-        let at = self.active_tab + 1;
+        // Right after the current tab, like a browser — but never inside
+        // the base (Essentials) block: from a base tab the new document
+        // tab opens after the whole block, keeping it intact.
+        let base_end = self.tabs.iter().position(|t| t.base_key.is_none()).unwrap_or(self.tabs.len());
+        let at = (self.active_tab + 1).max(base_end);
         self.tabs.insert(at, Tab::new(id, route, false));
         if switch {
             self.switch_tab(at, window, cx);
