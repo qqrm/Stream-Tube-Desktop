@@ -1053,7 +1053,8 @@ struct SessionTab {
 }
 
 /// The whole tab session, saved on every tab/navigation/playback event
-/// so a restart reopens exactly what was left open.
+/// (plus every 10s of playback for the moving position) so a restart
+/// reopens exactly what was left open.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct SessionState {
     tabs: Vec<SessionTab>,
@@ -1856,6 +1857,25 @@ impl AppView {
             cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
             let alive = this.update(cx, |this, cx| {
                 this.unload_idle_tabs(cx);
+                true
+            });
+            if !matches!(alive, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+        // the one continuously moving part of the session is the playing
+        // video's position: while something plays (a single video), persist
+        // it every 10s so even a hard kill resumes where playback had got
+        // to. Tab/playback mutations save on their events; nothing else
+        // is written on a timer.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(10)).await;
+            let alive = this.update(cx, |this, cx| {
+                let pl = player(cx).read(cx);
+                if pl.video.is_some() && !pl.paused {
+                    this.save_session(cx);
+                }
                 true
             });
             if !matches!(alive, Ok(true)) {
