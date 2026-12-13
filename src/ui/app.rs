@@ -68,6 +68,10 @@ pub struct UiState {
     pub panel_overlay: bool,
     /// generation counter cancelling stale auto-hide timers
     pub panel_hide_gen: u64,
+    /// the topbar overlay (over a playing-full video) is currently shown
+    pub topbar_overlay: bool,
+    /// generation counter cancelling stale topbar-overlay timers
+    pub topbar_hide_gen: u64,
     /// last pointer x over the auto-hide zone (exit direction for the delay)
     pub panel_last_x: f32,
     /// the whole left panel is hidden (the panel button's show/hide state;
@@ -2933,6 +2937,45 @@ impl AppView {
         s.vertical_tabs && s.panel_mode == "open" && !cx.global::<UiState>().panel_hidden && cx.global::<UiState>().viewport.width >= spx(NO_SIDEBAR_BELOW)
     }
 
+    fn set_topbar_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let (hide_gen, was_visible) = {
+            let ui = cx.global_mut::<UiState>();
+            ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+            (ui.topbar_hide_gen, ui.topbar_overlay)
+        };
+        if visible {
+            if was_visible {
+                return;
+            }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                let _ = this.update(cx, |_, cx| {
+                    let ui = cx.global_mut::<UiState>();
+                    if ui.topbar_hide_gen == hide_gen && !ui.topbar_overlay {
+                        ui.topbar_overlay = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        if !was_visible {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+            let _ = this.update(cx, |_, cx| {
+                let ui = cx.global_mut::<UiState>();
+                if ui.topbar_hide_gen == hide_gen && ui.topbar_overlay {
+                    ui.topbar_overlay = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn set_panel_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
         // Every hover transition bumps the generation, cancelling the
         // opposite pending timer: borderline jitter at the zone edge then
@@ -3683,6 +3726,41 @@ impl AppView {
         col.into_any_element()
     }
 
+    /// While a video fills the window, the top bar is an overlay: a strip
+    /// at the top edge slides it in over the video on hover.
+    fn render_topbar_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !cx.global::<UiState>().idle_immersive {
+            return None;
+        }
+        let shown = cx.global::<UiState>().topbar_overlay;
+        let mut zone = div()
+            .id("topbar-auto-zone")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(if shown { spx(44.) } else { spx(14.) })
+            .occlude()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_topbar_overlay(*hovered, cx)));
+        if shown {
+            let bar = self.render_topbar(window, cx);
+            zone = zone.child(
+                div()
+                    .id("topbar-auto")
+                    .relative()
+                    .h_full()
+                    .shadow_lg()
+                    .child(bar)
+                    .with_animation(
+                        "topbar-auto-in",
+                        Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),
+                        |d, t| d.top(spx(-44. * (1. - t))),
+                    ),
+            );
+        }
+        Some(zone.into_any_element())
+    }
+
     /// Auto-hide mode: an invisible strip at the left edge; hovering it (or
     /// the panel it reveals) slides the expanded panel in over the page.
     /// The slide is a target-driven spring sampled every render (Base
@@ -3690,7 +3768,10 @@ impl AppView {
     /// velocity instead of restarting a one-shot clock.
     fn render_panel_auto_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = store::settings_snapshot();
-        if !s.vertical_tabs || s.panel_mode != "auto" || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
+        // auto-hide mode, or a playing-full video (where the docked panel
+        // is hidden by the shell and only the overlay can appear)
+        let playing_full = cx.global::<UiState>().idle_immersive;
+        if !s.vertical_tabs || (s.panel_mode != "auto" && !playing_full) || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
             return None;
         }
         let presented = cx.global::<UiState>().panel_overlay;
@@ -6274,11 +6355,14 @@ impl Render for AppView {
                 self.mini_geom = clamp_mini(self.mini_geom, vp.width.into(), vp.height.into());
             }
             root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
-            // deferred: above the player's video, which `Shell` draws over this view
-            root = root.children(self.render_panel_auto_overlay(window, cx).map(deferred));
             // deferred: drawn above the player, which `Shell` draws over this view
             root = root.children(self.render_drawer(window, cx).map(deferred));
         }
+        // Panel/topbar overlays over a playing-full video (both live outside
+        // the layout so the video never resizes when they come and go).
+        // deferred: above the player's video, which `Shell` draws over this view
+        root = root.children(self.render_panel_auto_overlay(window, cx).map(deferred));
+        root = root.children(self.render_topbar_overlay(window, cx).map(deferred));
         root = root.children(self.render_dl_panel(cx));
         root = root.children(self.render_menu(window, cx)).children(self.render_dialog(cx)).child(deferred(self.render_toasts(cx)).with_priority(5));
         root

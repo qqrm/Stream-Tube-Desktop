@@ -2132,10 +2132,12 @@ impl Render for WatchPage {
         let ui = *cx.global::<UiState>();
         let settings = store::settings_snapshot();
         let theater = settings.theater_mode;
-        // idle auto-expand state, computed first: while it is on, the page
-        // must not paginate (the immersive layout is one viewport tall, so
-        // near_bottom/scroll_past would stay true and happily fetch comment
-        // and related pages forever behind the stretched video)
+        // Playing fills the whole window (like a dedicated player): the
+        // video never resizes when interface chrome comes and goes over
+        // it. Computed first: while it is on, the page must not paginate
+        // (the immersive layout is one viewport tall, so near_bottom/
+        // scroll_past would stay true and happily fetch comment and
+        // related pages forever behind the stretched video)
         let immersive = {
             let pl = player(cx).read(cx);
             immersive_active(
@@ -2144,7 +2146,7 @@ impl Render for WatchPage {
                 ui.windowed,
                 ui.shorts,
                 crate::ui::pip::handle(cx).is_some(),
-                pl.immersive,
+                true,
                 pl.paused,
                 pl.eof,
                 pl.audio_only,
@@ -2275,19 +2277,19 @@ impl Render for WatchPage {
             // the shell chrome is hidden while immersive, so the video gets
             // the whole window minus a small margin (the aspect mode keeps
             // it uncropped inside this box)
-            let fh = (f32::from(vp.height) - 16.).max(nh);
-            let fw = f32::from(vp.width) - 16.;
+            let fh = f32::from(vp.height).max(nh);
+            let fw = f32::from(vp.width);
             let nx = if two_col {
-                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(8.)
+                ((f32::from(vp.width) - (f32::from(primary_w) + 24. + f32::from(side_w))) / 2. + 24.).max(0.)
             } else {
-                8.
+                0.
             };
             let since = crate::player::controller::player(cx).read(cx).immersive_since;
             let raw_t = since.map(|t0| (t0.elapsed().as_secs_f32() / 0.35).clamp(0., 1.)).unwrap_or(1.);
             let t = ease_out_quint()(raw_t);
             let enter = div()
-                .ml(px(8. + (nx - 8.) * (1. - t)))
-                .mt(px(8.))
+                .ml(px(nx * (1. - t)))
+                .mt(px(0.))
                 .w(px(nw + (fw - nw) * t))
                 .h(px(nh + (fh - nh) * t))
                 .flex_none()
