@@ -1740,6 +1740,22 @@ impl Player {
         cx.notify();
     }
 
+    pub fn cycle_captions(&mut self, cx: &mut Context<Self>) {
+        let Some(info) = &self.streams else { return };
+        let n = info.captions.len();
+        if n == 0 {
+            return;
+        }
+        let next = match self.caption {
+            Some(i) => (i + 1) % n,
+            None => pick_caption(info, &store::settings_snapshot().captions_lang).unwrap_or(0),
+        };
+        self.caption = Some(next);
+        self.apply_caption();
+        store::update_settings(|s| s.captions_enabled = true);
+        cx.notify();
+    }
+
     /// Where "Jump ahead" goes: the next part of the video most viewers skip to.
     pub fn jump_ahead_target(&self) -> Option<f64> {
         let from = self.time + 5.0;
@@ -1771,6 +1787,25 @@ impl Player {
         self.audio_track = lang;
         let t = self.time;
         self.load_current(Some(t), true, cx);
+    }
+
+    pub fn cycle_audio_track(&mut self, cx: &mut Context<Self>) {
+        let tracks = self.audio_tracks();
+        if tracks.is_empty() {
+            return;
+        }
+        let next = match &self.audio_track {
+            None => tracks.first().cloned(),
+            Some(cur) => {
+                if let Some(pos) = tracks.iter().position(|t| t == cur) {
+                    let i = pos + 1;
+                    if i < tracks.len() { Some(tracks[i].clone()) } else { None }
+                } else {
+                    tracks.first().cloned()
+                }
+            }
+        };
+        self.set_audio_track(next, cx);
     }
 
     pub fn set_audio_only(&mut self, on: bool, cx: &mut Context<Self>) {
