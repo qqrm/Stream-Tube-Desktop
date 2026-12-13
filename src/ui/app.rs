@@ -2667,8 +2667,9 @@ impl AppView {
             matches!(self.tabs[index].route, Route::Subscriptions)
         };
         if index == self.active_tab {
-            // show the neighbour first, then drop this one
-            let to = if index + 1 < self.tabs.len() { index + 1 } else { index - 1 };
+            // show the neighbour first, then drop this one; when the closed
+            // tab was the last, jump to the very top (Subscriptions)
+            let to = if index + 1 < self.tabs.len() { index + 1 } else { 0 };
             self.switch_tab(to, window, cx);
         }
         let tab = self.tabs.remove(index);
@@ -2952,7 +2953,7 @@ impl AppView {
                 return;
             }
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
                 let _ = this.update(cx, |_, cx| {
                     let ui = cx.global_mut::<UiState>();
                     if ui.topbar_hide_gen == hide_gen && !ui.topbar_overlay {
@@ -2999,7 +3000,7 @@ impl AppView {
             // pointer along the left edge (e.g. toward the topbar buttons)
             // doesn't flash the panel in on the way past.
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
                 let _ = this.update(cx, |_, cx| {
                     let ui = cx.global_mut::<UiState>();
                     if ui.panel_hide_gen == hide_gen && !ui.panel_overlay {
@@ -3807,7 +3808,6 @@ impl AppView {
             .id("panel-auto-zone")
             .absolute()
             .left_0()
-            .bottom_0()
             .w(if show_panel { spx(360.) } else { spx(56.) })
             // block hover/clicks from reaching the page under the panel
             .occlude()
@@ -3818,7 +3818,13 @@ impl AppView {
         // While a video fills the window the top bar is hidden, so the
         // panel zone extends to the very top (the topbar overlay, which
         // always appears together with it, paints over the corner).
-        zone = if playing_full { zone.top_0() } else { zone.top(spx(44.)) };
+        // Leave the bottom control strip free so the side panel does not
+        // cover the player's transport controls.
+        zone = if playing_full {
+            zone.top_0().bottom(spx(96.))
+        } else {
+            zone.top(spx(44.)).bottom_0()
+        };
         // Keep the panel mounted even when fully slid out (x == -pw, off the
         // left edge): unmounting it would reset the tab list's scroll to top.
         let panel = self.render_left_panel(true, cx);
@@ -4471,6 +4477,20 @@ impl AppView {
                     self.close_tab(self.active_tab, false, window, cx);
                     return;
                 }
+                "c" if !m.shift && !search_focused && !dialog_focused => {
+                    let p = player(cx);
+                    p.update(cx, |pl: &mut Player, cx| {
+                        pl.cycle_captions(cx);
+                    });
+                    return;
+                }
+                "v" if !m.shift && !search_focused && !dialog_focused => {
+                    let p = player(cx);
+                    p.update(cx, |pl: &mut Player, cx| {
+                        pl.cycle_audio_track(cx);
+                    });
+                    return;
+                }
                 "tab" => {
                     self.cycle_tab(if m.shift { -1 } else { 1 }, window, cx);
                     return;
@@ -4650,8 +4670,16 @@ impl AppView {
                     pl.toggle_mute_with_feedback(cx);
                     true
                 }
-                ("c", false) => {
+                ("c", false) if !m.control => {
                     pl.toggle_captions(cx);
+                    true
+                }
+                ("z", false) => {
+                    pl.seek_by_with_feedback(-10.0, cx);
+                    true
+                }
+                ("x", false) => {
+                    pl.seek_by_with_feedback(10.0, cx);
                     true
                 }
                 (",", false) if pl.paused => {
