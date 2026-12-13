@@ -95,6 +95,15 @@ enum LogoDrag {
     Moving,
 }
 
+/// Drag state for reordering base tabs in the panel by dragging a row.
+#[derive(Clone, Copy, Default)]
+struct PanelTabDrag {
+    id: Option<u64>,
+    start_y: f32,
+    cur_y: f32,
+    moved: bool,
+}
+
 const COLLAPSED_SIDEBAR_WIDTH: f32 = 88.0;
 /// youtube.com's menu breakpoints: narrower than the first, the menu shrinks to the rail;
 /// narrower than the second it is hidden. Either way the menu button then slides the
@@ -2370,7 +2379,8 @@ impl AppView {
         // Home is exempt: the + button and Ctrl+T always make a fresh
         // tab. A background open (Ctrl/middle-click) of an already-open
         // page stays in the background instead of stealing focus.
-        let existing = (!matches!(route, Route::Home)).then(|| {
+        let home_is_base = matches!(route, Route::Home) && self.tabs.iter().any(|t| t.base_key == Some("home"));
+        let existing = (!matches!(route, Route::Home) || home_is_base).then(|| {
             self.tabs.iter().enumerate().find_map(|(i, tab)| {
                 let r = if i == self.active_tab { &self.route } else { &tab.route };
                 Self::same_tab_route(r, &route).then_some(i)
@@ -2783,6 +2793,9 @@ impl AppView {
         if !s.hide_subscriptions_section && !hidden("subscriptions") {
             v.push(("subscriptions", Route::Subscriptions));
         }
+        if !hidden("home") {
+            v.push(("home", Route::Home));
+        }
         if !s.hide_shorts && !hidden("shorts") {
             v.push(("shorts", Route::Shorts(None)));
         }
@@ -2805,6 +2818,11 @@ impl AppView {
         }
         if !hidden("downloads") {
             v.push(("downloads", Route::Downloads));
+        }
+        // a previously dragged order wins over the default one
+        let order: Vec<String> = store::kv_get("base_tab_order").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        if !order.is_empty() {
+            v.sort_by_key(|(k, _)| order.iter().position(|o| o == k).unwrap_or(usize::MAX));
         }
         v
     }
@@ -2879,6 +2897,33 @@ impl AppView {
         tab.base_key = Some(static_key);
         let at = self.tabs.iter().position(|t| t.base_key.is_none()).unwrap_or(self.tabs.len());
         self.tabs.insert(at, tab);
+        self.save_pinned_tabs();
+        cx.notify();
+    }
+
+    /// Move a base tab within the base block by drag distance; persists the
+    /// base order so it survives restarts.
+    fn reorder_base_tab(&mut self, id: u64, start_y: f32, cur_y: f32, cx: &mut Context<Self>) {
+        let Some(from) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        if self.tabs[from].base_key.is_none() {
+            return;
+        }
+        let base_count = self.tabs.iter().take_while(|t| t.base_key.is_some()).count();
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let pitch = (38. * scale).max(26.) + 4. * scale;
+        let steps = ((cur_y - start_y) / pitch).round() as i32;
+        let to = (from as i32 + steps).clamp(0, base_count as i32 - 1) as usize;
+        if to == from {
+            return;
+        }
+        let active_id = self.tabs[self.active_tab].id;
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active_tab = self.tabs.iter().position(|t| t.id == active_id).unwrap_or(0);
+        let order: Vec<String> = self.tabs.iter().filter_map(|t| t.base_key.map(|k| k.to_string())).collect();
+        store::kv_set("base_tab_order", &serde_json::to_string(&order).unwrap_or_default());
         self.save_pinned_tabs();
         cx.notify();
     }
@@ -3349,8 +3394,12 @@ impl AppView {
 
     /// The open-tab rows of the left panel: icon-only when compact (panel
     /// rail), icon + label + close/pin affordances when expanded.
-    fn render_panel_tab_rows(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_panel_tab_rows(&mut self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
+        let drag_state = window
+            .use_state(cx, |_, _| std::rc::Rc::new(std::cell::Cell::new(PanelTabDrag::default())))
+            .read(cx)
+            .clone();
         let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         let m = move |v: f32| px(v * scale);
         // which video each live player is on, and whether it is playing
@@ -3423,9 +3472,14 @@ impl AppView {
                             .on_mouse_down(MouseButton::Right, hide_menu),
                     );
                 } else {
+                    let drag = drag_state.get();
+                    let dragged = drag.id == Some(id);
+                    let dy = if dragged { drag.cur_y - drag.start_y } else { 0. };
                     col = col.child(
                         div()
                             .id(("vtab", id))
+                            .relative()
+                            .top(px(dy))
                             .flex()
                             .flex_none()
                             .items_center()
@@ -3438,12 +3492,77 @@ impl AppView {
                             .text_sm()
                             .text_color(p.text)
                             .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
+                            .when(dragged, |d| d.bg(p.surface2).shadow_lg())
                             .hover(move |s| s.bg(p.hover))
                             .child(div().flex().flex_none().items_center().justify_center().size(spx(24.).max(px(16.))).child(icon(Self::base_tab_icon(Some(key)).unwrap_or_else(|| Self::tab_icon(&route))).size_5().text_color(if active { p.accent } else { p.text })))
                             .child(div().flex_1().min_w_0().truncate().child(label))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
-                                    this.switch_tab(i, window, cx);
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let drag_state = drag_state.clone();
+                                    move |_, ev: &MouseDownEvent, _, _| {
+                                        drag_state.set(PanelTabDrag {
+                                            id: Some(id),
+                                            start_y: f32::from(ev.position.y),
+                                            cur_y: f32::from(ev.position.y),
+                                            moved: false,
+                                        });
+                                    }
+                                }),
+                            )
+                            .on_mouse_move(cx.listener({
+                                let drag_state = drag_state.clone();
+                                move |_, ev: &MouseMoveEvent, _, cx| {
+                                    let mut d = drag_state.get();
+                                    if d.id == Some(id) {
+                                        d.cur_y = f32::from(ev.position.y);
+                                        if (d.cur_y - d.start_y).abs() > 6. {
+                                            d.moved = true;
+                                        }
+                                        drag_state.set(d);
+                                        cx.notify();
+                                    }
+                                }
+                            }))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let drag_state = drag_state.clone();
+                                    move |this, _, _, cx| {
+                                        let d = drag_state.get();
+                                        if d.id == Some(id) && d.moved {
+                                            this.reorder_base_tab(id, d.start_y, d.cur_y, cx);
+                                        }
+                                    }
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let drag_state = drag_state.clone();
+                                    move |this, _, _, cx| {
+                                        let d = drag_state.get();
+                                        if d.id == Some(id) && d.moved {
+                                            this.reorder_base_tab(id, d.start_y, d.cur_y, cx);
+                                        }
+                                        if d.id == Some(id) {
+                                            drag_state.set(PanelTabDrag::default());
+                                        }
+                                    }
+                                }),
+                            )
+                            .on_click(cx.listener({
+                                let drag_state = drag_state.clone();
+                                move |this, _, window, cx| {
+                                    let d = drag_state.get();
+                                    let was_moved = d.id == Some(id) && d.moved;
+                                    drag_state.set(PanelTabDrag::default());
+                                    if was_moved {
+                                        return;
+                                    }
+                                    if let Some(i) = this.tabs.iter().position(|t| t.id == id) {
+                                        this.switch_tab(i, window, cx);
+                                    }
                                 }
                             }))
                             .on_mouse_down(MouseButton::Right, hide_menu),
@@ -3626,7 +3745,7 @@ impl AppView {
     /// base/Essentials tabs first, then open document tabs), new-tab /
     /// Settings row, and mini-player at the bottom. Collapsed is an icon
     /// rail of the same list.
-    fn render_left_panel(&mut self, force_expanded: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_left_panel(&mut self, force_expanded: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let s = store::settings_snapshot();
         let ui = *cx.global::<UiState>();
@@ -3656,7 +3775,7 @@ impl AppView {
                         .min_h_0()
                         .gap_1()
                         .overflow_y_scroll()
-                        .child(self.render_panel_tab_rows(true, cx)),
+                        .child(self.render_panel_tab_rows(true, window, cx)),
                 )
                 .child(
                     div()
@@ -3704,7 +3823,7 @@ impl AppView {
                     .min_h_0()
                     .gap_1()
                     .overflow_y_scroll()
-                    .child(self.render_panel_tab_rows(false, cx)),
+                    .child(self.render_panel_tab_rows(false, window, cx)),
             )
             .child(
                 div()
@@ -3808,6 +3927,7 @@ impl AppView {
             .id("panel-auto-zone")
             .absolute()
             .left_0()
+            .bottom_0()
             .w(if show_panel { spx(360.) } else { spx(56.) })
             // block hover/clicks from reaching the page under the panel
             .occlude()
@@ -3818,16 +3938,10 @@ impl AppView {
         // While a video fills the window the top bar is hidden, so the
         // panel zone extends to the very top (the topbar overlay, which
         // always appears together with it, paints over the corner).
-        // Leave the bottom control strip free so the side panel does not
-        // cover the player's transport controls.
-        zone = if playing_full {
-            zone.top_0().bottom(spx(96.))
-        } else {
-            zone.top(spx(44.)).bottom_0()
-        };
+        zone = if playing_full { zone.top_0() } else { zone.top(spx(44.)) };
         // Keep the panel mounted even when fully slid out (x == -pw, off the
         // left edge): unmounting it would reset the tab list's scroll to top.
-        let panel = self.render_left_panel(true, cx);
+        let panel = self.render_left_panel(true, window, cx);
         zone = zone.child(
             div()
                 .id("panel-auto")
@@ -5496,13 +5610,13 @@ impl AppView {
     }
 
     /// The sidebar as a slide-over (watch pages and narrow windows).
-    fn render_drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.drawer_open || !self.menu_is_drawer(window) {
             return None;
         }
         let p = pal(cx);
         let side = if store::settings_snapshot().vertical_tabs {
-            self.render_left_panel(true, cx)
+            self.render_left_panel(true, window, cx)
         } else {
             self.render_sidebar(true, cx)
         };
@@ -6345,7 +6459,7 @@ impl Render for AppView {
         } else {
             let sidebar = if self.browser_tab_bar_shown(cx) {
                 // Zen mode: one left panel (main + library + open tabs)
-                Some(self.render_left_panel(false, cx))
+                Some(self.render_left_panel(false, window, cx))
             } else if store::settings_snapshot().vertical_tabs && vp.width >= spx(NO_SIDEBAR_BELOW) {
                 // panel hidden by its toggle: no left column at all
                 None
