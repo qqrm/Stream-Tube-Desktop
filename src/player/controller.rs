@@ -676,6 +676,7 @@ impl Player {
                 }
             }
             MpvEvent::FileLoaded => {
+                crate::perf::mark("mpv file loaded");
                 // one read per file: the property event keeps it current afterwards
                 self.fps = self.mpv.as_ref().and_then(|m| m.get_f64("container-fps")).unwrap_or(0.0);
                 if self.video.as_ref().is_some_and(|v| v.is_short) {
@@ -688,6 +689,7 @@ impl Player {
                 cx.notify();
             }
             MpvEvent::PlaybackRestart => {
+                crate::perf::mark("mpv playback restart");
                 self.frame_progress = None;
                 self.stale_recovery_tried = false;
                 if !self.loading && !self.buffering && self.error.is_none() && self.streams.is_some() {
@@ -1200,6 +1202,9 @@ impl Player {
     /// Starts playing a video. Fetches streams, SponsorBlock segments and resumes progress.
     fn set_playback_ready(&mut self, ready: bool, cx: &mut Context<Self>) {
         if self.playback_ready != ready {
+            if ready {
+                crate::perf::mark("playback ready");
+            }
             self.playback_ready = ready;
             if !ready && self.foreground {
                 super::shorts_preload::suspend();
@@ -1209,6 +1214,7 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        crate::perf::mark("play called");
         self.immersive = false;
         if self.start_paused_for.as_deref().is_some_and(|id| id != video.id) {
             self.start_paused_for = None;
@@ -1306,15 +1312,29 @@ impl Player {
         cx.spawn(async move |this, cx| {
             let streams_id = id.clone();
             let res = blocking(move || streams::get_streams(&streams_id)).await;
+            crate::perf::mark("streams fetched");
             if res.is_ok() {
+                // warm the opening segments now, while the resume refresh
+                // below is still in flight: the fetches overlap the wait
+                // instead of starting only at loadfile time
+                if let Ok(info) = &res {
+                    let info = info.clone();
+                    let _ = this.update(cx, |p, _| {
+                        p.prefetch_opening_for(&info, start, serial);
+                        crate::perf::mark("opening prefetch started");
+                    });
+                }
                 if let Some(refresh) = refresh {
                     // Use fresher cross-device progress if it arrives shortly.
-                    // A slow history endpoint must not hold up playback.
-                    let limit = cx.background_executor().timer(std::time::Duration::from_millis(1200));
+                    // A slow history endpoint must not hold up playback: the
+                    // local resume position applies at once, and the wait is
+                    // capped well under a perceptible stall.
+                    let limit = cx.background_executor().timer(std::time::Duration::from_millis(250));
                     let _ = futures::future::select(refresh, Box::pin(limit)).await;
                 }
             }
             let _ = this.update(cx, |p, cx| {
+                crate::perf::mark("streams applied");
                 if p.load_serial != serial {
                     return;
                 }
@@ -1480,6 +1500,33 @@ impl Player {
         .detach();
     }
 
+    /// Warms the proxy's opening-segment cache for the HLS source mpv is
+    /// about to open (the same selection `load_current` makes). Kicked off
+    /// as soon as streams land — before the resume-refresh wait — so the
+    /// playlist/segment fetches overlap that wait instead of starting at
+    /// loadfile time. Idempotent per open in the proxy, so the call from
+    /// `load_current` after a fresher resume position is a no-op.
+    fn prefetch_opening_for(&self, info: &StreamInfo, start: Option<f64>, serial: u64) {
+        if self.load_serial != serial {
+            return;
+        }
+        let s = store::settings_snapshot();
+        let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
+        if is_short || info.is_live {
+            return;
+        }
+        let Some(streams::PlaybackStream::Hls(url)) = streams::playback_stream(info, self.quality, &s.codec_pref, self.audio_track.as_deref(), self.audio_only, self.recovering_picture) else {
+            return;
+        };
+        let resume = start.or_else(|| {
+            s.resume_playback
+                .then(|| self.video.as_ref().and_then(|v| store::resume_position(&v.id)))
+                .flatten()
+        });
+        let audio = streams::hls_audio_choice(info, self.audio_track.as_deref());
+        super::proxy::prefetch_opening(&url, self.quality, audio.as_deref(), self.recovering_picture, resume.unwrap_or(0.0));
+    }
+
     /// (Re)loads current streams into mpv with current quality/audio settings.
     fn load_current(&mut self, start: Option<f64>, keep_pause: bool, cx: &mut Context<Self>) {
         // mpv restores file-local options when the previous file closes.
@@ -1502,6 +1549,7 @@ impl Player {
         }
         if let Some(("open", started)) = self.playback_timing {
             eprintln!("[player] open to stream selection: {} ms ({})", started.elapsed().as_millis(), info.source);
+            crate::perf::mark(&format!("stream source: {} (open {}ms)", info.source, started.elapsed().as_millis()));
         }
         self.hold_picture = Some(mpv.presented_frames());
         let s = store::settings_snapshot();
@@ -1523,7 +1571,9 @@ impl Player {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
                 let source = super::proxy::playback_hls(url, self.quality, audio.as_deref(), self.recovering_picture);
                 if !is_short && !info.is_live && source != url {
-                    super::proxy::prefetch_opening(url, self.quality, audio.as_deref(), self.recovering_picture, start.unwrap_or(0.0));
+                    // usually already kicked off when the streams landed;
+                    // the proxy no-ops a repeat for the same open
+                    self.prefetch_opening_for(info.as_ref(), start, self.load_serial);
                 }
                 if is_short && !self.recovering_picture && source != url && start.unwrap_or(0.0) == 0.0 {
                     opening = super::shorts_preload::hls_opening_seconds(
@@ -1566,6 +1616,19 @@ impl Player {
             // opening segments libavformat reads before it can start or resume.
             opts.push("demuxer-lavf-analyzeduration=0.8".into());
         }
+        if !info.is_live {
+            // Probing reads up to 5MB by default before file-loaded; these
+            // sources are well-formed mp4/HLS, so 1MB / 0.8s of analysis is
+            // plenty and measurably shortens time-to-first-frame. A probe
+            // failure still hits the existing yt-dlp fallback.
+            opts.push("demuxer-lavf-probesize=1048576".into());
+            if !info.hls_only {
+                opts.push("demuxer-lavf-analyzeduration=0.8".into());
+            }
+            // don't pause at start until the cache fills to its threshold:
+            // first frame shows as soon as bytes arrive instead
+            opts.push("cache-pause=no".into());
+        }
         // Bound network readahead so previously buffered ranges survive a seek,
         // while keeping a steady live buffer and reconnect resilience (#442).
         if info.is_live {
@@ -1590,6 +1653,7 @@ impl Player {
         // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
         let joined = opts.join(",");
         let res = mpv.command(&["loadfile", &src, "replace", "-1", &joined]).or_else(|_| mpv.command(&["loadfile", &src, "replace", &joined]));
+        crate::perf::mark("loadfile issued");
         if let Err(e) = res {
             self.loading = false;
             self.error = Some(e.to_string());

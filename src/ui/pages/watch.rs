@@ -107,6 +107,7 @@ fn jump_to(t: f64, window: &mut Window, cx: &mut App) {
 
 impl WatchPage {
     pub fn new(id: String, playlist_id: Option<String>, start: Option<f64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::perf::mark("watchpage new");
         let pl = player(cx);
         let sub = cx.subscribe(&pl, |this: &mut Self, _, ev: &PlayerEvent, cx| {
             match ev {

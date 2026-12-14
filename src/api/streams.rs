@@ -49,7 +49,10 @@ pub fn prefetch_on_hover(video_id: &str) {
     let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let id = video_id.to_string();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        // short dwell: stream URLs (TV's especially) need seconds of
+        // warm-up after being handed out, so resolving at hover time is
+        // what makes the click itself feel instant
+        std::thread::sleep(std::time::Duration::from_millis(120));
         if SEQ.load(Ordering::SeqCst) == seq {
             prefetch(&id);
         }
@@ -153,7 +156,45 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
                 }
             }
             let t = std::time::Instant::now();
-            let vision = visionos(video_id);
+            crate::perf::mark("visionos start");
+            // a bot-check refusal is per network address and does not clear
+            // in minutes: remember it for 2h (persisted, so restarts don't
+            // repay ~1s per cold video re-trying a client this network
+            // cannot use)
+            let skip_visionos = crate::store::kv_get("visionos_bot_until")
+                .and_then(|s| s.parse::<i64>().ok())
+                .is_some_and(|until| until > crate::api::json::now());
+            let vision = if skip_visionos {
+                Err(anyhow!("visionOS skipped: bot check within the last 2h"))
+            } else {
+                match visionos(video_id) {
+                    Ok(info) => Ok(info),
+                    Err(e) if bot_check(&format!("{e:#}")) && http::switch_family() => {
+                        // the bot check is per address: the same client on
+                        // the other family often passes, and visionOS HLS
+                        // URLs need no warm-up wait (TV URLs are refused for
+                        // the first seconds after being handed out)
+                        match visionos(video_id) {
+                            Ok(info) => {
+                                eprintln!("[streams] visionOS plays on the other family for {video_id}");
+                                Ok(info)
+                            }
+                            Err(e2) => {
+                                http::switch_family();
+                                // the first attempt already bot-checked:
+                                // don't repay it on the next cold resolve
+                                crate::store::kv_set("visionos_bot_until", &(crate::api::json::now() + 7200).to_string());
+                                Err(e2)
+                            }
+                        }
+                    }
+                    other => other,
+                }
+            };
+            crate::perf::mark(match &vision {
+                Ok(_) => "visionos done".to_string(),
+                Err(e) => format!("visionos failed: {}", e.to_string().chars().take(100).collect::<String>()),
+            }.as_str());
             if crate::perf::on() {
                 match &vision {
                     Ok(i) => eprintln!("[streams] visionos ok in {:?}: {} variants, hls={:?}", t.elapsed(), i.video.len(), i.hls_url.as_deref().map(|u| &u[..u.len().min(80)])),
@@ -164,7 +205,24 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
                 Ok(info) => return Ok(info),
                 Err(e) => e,
             };
+            let mut ios_tried = false;
             if signed_in {
+                // iOS before TV: its HLS manifest needs no warm-up wait
+                // (the signed-in TV client's URLs are refused for the first
+                // seconds after being handed out, which delays every cold
+                // start by seconds). TV remains the account fallback for
+                // what iOS cannot serve (e.g. age-restricted videos).
+                ios_tried = true;
+                match ios(video_id) {
+                    Ok(info) => {
+                        crate::perf::mark(&format!("ios ok: hls={} video={} muxed={}", info.hls_url.is_some(), info.video.len(), info.muxed.len()));
+                        return Ok(info);
+                    }
+                    Err(e) => {
+                        crate::perf::mark("ios failed");
+                        vision_err = anyhow!("{vision_err}\n{e}");
+                    }
+                }
                 match tv(video_id) {
                     Ok(info) => return Ok(info),
                     Err(e) => {
@@ -177,9 +235,13 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
             }
             // videos made for kids (YouTube Kids) are refused to visionOS and
             // Android VR, but the iOS client serves the same kind of HLS manifest
-            let vision_err = match ios(video_id) {
-                Ok(info) => return Ok(info),
-                Err(e) => anyhow!("{vision_err}\n{e}"),
+            let vision_err = if ios_tried {
+                vision_err
+            } else {
+                match ios(video_id) {
+                    Ok(info) => return Ok(info),
+                    Err(e) => anyhow!("{vision_err}\n{e}"),
+                }
             };
             // the Android client often serves only the 360p muxed file: keep that
             // as a last resort behind TV, yt-dlp and Android VR

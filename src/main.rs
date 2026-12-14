@@ -1,4 +1,6 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// GUI app: never attach a console window (debug diagnostics go to the
+// STREAMTUBE_PERF_LOG file, not stderr)
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod api;
 mod assets;
 mod display;

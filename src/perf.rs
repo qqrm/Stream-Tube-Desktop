@@ -47,10 +47,19 @@ pub fn init() {
 }
 
 /// Startup timeline (with STREAMTUBE_PERF set): milliseconds since launch at each step.
+/// When STREAMTUBE_PERF_LOG points at a file, lines are appended there too
+/// (a GUI launch has no visible stderr to read).
 pub fn mark(what: &str) {
     static T0: OnceLock<Instant> = OnceLock::new();
     let t0 = *T0.get_or_init(Instant::now);
     if std::env::var_os("STREAMTUBE_PERF").is_some() {
-        eprintln!("[startup] {:>6.1} ms  {what}", t0.elapsed().as_secs_f64() * 1000.0);
+        let line = format!("[startup] {:>6.1} ms  {what}\n", t0.elapsed().as_secs_f64() * 1000.0);
+        eprint!("{line}");
+        if let Ok(path) = std::env::var("STREAMTUBE_PERF_LOG") {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
     }
 }

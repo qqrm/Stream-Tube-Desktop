@@ -655,6 +655,7 @@ Connection: close
 
 /// Requests `url` (optionally a byte range), retrying a few times on errors.
 fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http::Response<ureq::Body>> {
+    let started = std::time::Instant::now();
     for attempt in 0..3u64 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -669,7 +670,12 @@ fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http:
             req = req.header("Range", &rg);
         }
         match req.call() {
-            Ok(r) if r.status().as_u16() < 400 => return Some(r),
+            Ok(r) if r.status().as_u16() < 400 => {
+                if crate::perf::on() && started.elapsed() > std::time::Duration::from_millis(250) {
+                    crate::perf::mark(&format!("slow upstream {}ms attempt={} range={:?}", started.elapsed().as_millis(), attempt, range));
+                }
+                return Some(r);
+            }
             _ => continue,
         }
     }
@@ -697,7 +703,11 @@ pub(crate) fn agent(url: &str) -> ureq::Agent {
 
 /// Learns the total size with a 1-byte request when the API didn't provide it.
 fn probe_len(url: &str) -> Option<u64> {
+    let started = std::time::Instant::now();
     let r = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).header("Range", "bytes=0-0").call().ok()?;
+    if crate::perf::on() && started.elapsed() > std::time::Duration::from_millis(250) {
+        crate::perf::mark(&format!("slow probe_len {}ms", started.elapsed().as_millis()));
+    }
     let cr = r.headers().get("content-range")?.to_str().ok()?.to_string();
     cr.rsplit('/').next()?.trim().parse().ok()
 }
@@ -878,7 +888,7 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
                 // client's) for the first seconds after handing them out: keep
                 // asking at a short interval rather than backing off
                 _ if status == Some(403) && added.elapsed() < FRESH_URL_WAIT => {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    std::thread::sleep(std::time::Duration::from_millis(60));
                 }
                 _ if attempt < 3 => {
                     attempt += 1;
@@ -919,6 +929,10 @@ struct Opening {
     generation: u64,
     slots: HashMap<String, Slot>,
     bytes: usize,
+    /// (master url, max height, audio, prefer avc, start bits) of the open
+    /// in flight, so a second kick-off for the same open is a no-op instead
+    /// of clearing the slots the first kick-off already warmed
+    key: Option<(String, u32, Option<String>, bool, u64)>,
 }
 
 static OPENING: Mutex<Option<Opening>> = Mutex::new(None);
@@ -928,9 +942,14 @@ const OPENING_LIMIT: usize = 32 << 20;
 
 /// Starts fetching what mpv will ask for first when it opens `master_url`.
 pub(super) fn prefetch_opening(master_url: &str, max_height: u32, audio: Option<&str>, prefer_avc: bool, start: f64) {
+    let key = (master_url.to_owned(), max_height, audio.map(str::to_owned), prefer_avc, start.to_bits());
     let generation = {
         let mut o = OPENING.lock();
         let o = o.get_or_insert_with(Opening::default);
+        if o.key.as_ref() == Some(&key) {
+            return;
+        }
+        o.key = Some(key);
         o.generation += 1;
         o.slots.clear();
         o.bytes = 0;
@@ -1057,7 +1076,8 @@ fn finish(generation: u64, url: &str, body: Option<Body>) {
 /// The prefetched body of `url`, waiting while its download is still running.
 /// Each copy is handed out once: later requests (seeks back) go upstream.
 fn take_opening(url: &str) -> Option<Body> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_secs(12);
     let mut o = OPENING.lock();
     loop {
         let state = o.as_mut()?;
@@ -1068,7 +1088,7 @@ fn take_opening(url: &str) -> Option<Body> {
                 let Some(Slot::Ready(body)) = state.slots.remove(url) else { return None };
                 state.bytes = state.bytes.saturating_sub(body.0.len());
                 if crate::perf::on() {
-                    eprintln!("[proxy] opening prefetch served {} bytes", body.0.len());
+                    crate::perf::mark(&format!("opening prefetch served {} bytes after {}ms wait", body.0.len(), started.elapsed().as_millis()));
                 }
                 return Some(body);
             }
@@ -1089,6 +1109,7 @@ fn fetch_text(url: &str) -> Option<Arc<str>> {
 }
 
 fn fetch_bytes(url: &str) -> Option<Body> {
+    let started = std::time::Instant::now();
     for attempt in 0..3u64 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
@@ -1099,6 +1120,9 @@ fn fetch_bytes(url: &str) -> Option<Body> {
         }
         let mime: Arc<str> = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").into();
         if let Ok(body) = r.body_mut().with_config().limit(32 << 20).read_to_vec() {
+            if crate::perf::on() && started.elapsed() > std::time::Duration::from_millis(250) {
+                crate::perf::mark(&format!("slow fetch {}ms host={} bytes={}", started.elapsed().as_millis(), url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default(), body.len()));
+            }
             return Some((body.into(), mime));
         }
     }
