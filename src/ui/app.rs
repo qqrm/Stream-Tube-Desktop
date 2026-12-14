@@ -79,6 +79,11 @@ pub struct UiState {
     pub topbar_hovered: bool,
     /// last pointer x over the auto-hide zone (exit direction for the delay)
     pub panel_last_x: f32,
+    /// last pointer position seen anywhere in the window (capture-phase
+    /// tracking while an overlay is shown) and when it was seen; the
+    /// overlay watchdog uses these to recover from a missed hover-out
+    pub panel_pointer: Point<Pixels>,
+    pub panel_pointer_at: Option<std::time::Instant>,
     /// the whole left panel is hidden (the panel button's show/hide state;
     /// panel_mode in Settings only picks docked vs auto-hide behaviour)
     pub panel_hidden: bool,
@@ -112,6 +117,14 @@ fn spring_step(mut pos: f32, mut vel: f32, target: f32, dt: f32) -> (f32, f32) {
         pos += vel * h;
     }
     (pos, vel)
+}
+
+/// Whether the pointer has demonstrably left an overlay zone long enough
+/// that a missed hover-out must be assumed: the normal hide grace is at
+/// most 850 ms, so past 900 ms of stillness outside the zone no hide
+/// timer is coming.
+fn pointer_gone(pos: Point<Pixels>, zone_w: f32, top: f32, stale: std::time::Duration) -> bool {
+    stale > std::time::Duration::from_millis(900) && (f32::from(pos.x) > zone_w || f32::from(pos.y) < top)
 }
 
 /// Drag state for reordering base tabs in the panel by dragging a row.
@@ -1925,6 +1938,20 @@ impl AppView {
             }
         })
         .detach();
+        // Overlay watchdog: recover hides whose hover-out event was lost
+        // (pointer left the window, overlay unmounted mid-hover). Cheap
+        // no-op while no overlay is shown.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+            let alive = this.update(cx, |this, cx| {
+                this.check_overlay_pointer(cx);
+                true
+            });
+            if !matches!(alive, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
         let mut this = Self {
             tabs,
             active_tab,
@@ -3324,6 +3351,52 @@ impl AppView {
         }
     }
 
+    /// Watchdog for missed hover-outs: a shown overlay whose pointer was
+    /// last seen outside its zone long ago has no hide coming (the event
+    /// was lost to a window exit or a zone unmount), so clear the shown
+    /// flag directly; the springs animate the exit. The pointer position
+    /// comes from the capture canvas in `render_panel_auto_overlay`.
+    fn check_overlay_pointer(&mut self, cx: &mut Context<Self>) {
+        let (pos, at, panel_shown, topbar_shown, idle) = {
+            let ui = cx.global::<UiState>();
+            (ui.panel_pointer, ui.panel_pointer_at, ui.panel_overlay, ui.topbar_overlay, ui.idle_immersive)
+        };
+        if !panel_shown && !topbar_shown {
+            return;
+        }
+        let (Some(pos), Some(at)) = (Some(pos), at) else { return };
+        let stale = at.elapsed();
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
+        let pw = (232. * scale).max(168.);
+        let zone_w = pw * self.chrome_panel_pos.clamp(0.0, 1.0) + 64.;
+        let top = if idle { 0.0 } else { f32::from(spx(44.)) };
+        let mut changed = false;
+        {
+            let ui = cx.global_mut::<UiState>();
+            if panel_shown && pointer_gone(pos, zone_w, top, stale) {
+                ui.panel_overlay = false;
+                ui.panel_overlay_width = 0.0;
+                ui.panel_hide_gen = ui.panel_hide_gen.wrapping_add(1);
+                changed = true;
+            }
+            if ui.topbar_overlay
+                && !ui.panel_overlay
+                && stale > std::time::Duration::from_millis(900)
+                && f32::from(pos.y) > f32::from(spx(44.))
+            {
+                // pointer demonstrably below the topbar strip for a beat:
+                // the hover state is stale too, clear both
+                ui.topbar_overlay = false;
+                ui.topbar_hovered = false;
+                ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     fn set_topbar_overlay(&mut self, visible: bool, cx: &mut Context<Self>) {
         let (hide_gen, was_visible) = {
             let ui = cx.global_mut::<UiState>();
@@ -4314,6 +4387,14 @@ impl AppView {
     fn render_topbar_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.step_chrome_springs(window, cx);
         if !cx.global::<UiState>().idle_immersive {
+            // not over a playing-full video any more: a standalone topbar
+            // overlay must not stay latched for the next video (the panel
+            // coupling re-arms it when the panel actually shows)
+            let ui = cx.global_mut::<UiState>();
+            if ui.topbar_overlay && !ui.panel_overlay {
+                ui.topbar_overlay = false;
+                ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+            }
             return None;
         }
         // same spring dynamics as the panel slide, so the two overlays
@@ -4357,6 +4438,17 @@ impl AppView {
         // is hidden by the shell and only the overlay can appear)
         let playing_full = cx.global::<UiState>().idle_immersive;
         if !s.vertical_tabs || (s.panel_mode != "auto" && !playing_full) || cx.global::<UiState>().panel_hidden || cx.global::<UiState>().viewport.width < spx(NO_SIDEBAR_BELOW) {
+            // the overlay context is gone (mode switch, panel hidden by
+            // its button, narrow window): don't let stale shown-flags
+            // resurrect the overlay on the next visit to this mode
+            let ui = cx.global_mut::<UiState>();
+            if ui.panel_overlay || ui.topbar_overlay {
+                ui.panel_overlay = false;
+                ui.panel_overlay_width = 0.0;
+                ui.topbar_overlay = false;
+                ui.panel_hide_gen = ui.panel_hide_gen.wrapping_add(1);
+                ui.topbar_hide_gen = ui.topbar_hide_gen.wrapping_add(1);
+            }
             return None;
         }
         let scale = s.ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
@@ -4394,6 +4486,26 @@ impl AppView {
                 .when(pos > 0.02, |d| d.shadow_2xl())
                 .child(panel),
         );
+        // Track the pointer at window level while shown, so the watchdog
+        // (check_overlay_pointer) can see a leave that no hover event
+        // reported (window exit, zone unmount) and recover the hide.
+        if cx.global::<UiState>().panel_overlay || cx.global::<UiState>().topbar_overlay || pos > 0.01 {
+            zone = zone.child(
+                canvas(|_, _, _| (), move |_, _, window, _| {
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                        if !phase.capture() {
+                            return;
+                        }
+                        let ui = cx.global_mut::<UiState>();
+                        ui.panel_pointer = ev.position;
+                        ui.panel_pointer_at = Some(std::time::Instant::now());
+                        ui.panel_last_x = f32::from(ev.position.x);
+                    });
+                })
+                .absolute()
+                .inset_0(),
+            );
+        }
         Some(zone.into_any_element())
     }
 
@@ -7531,7 +7643,25 @@ mod session_tests {
 mod chrome_tests {
     // no `use super::*`: it would bring GPUI's `test` macro into scope and
     // `#[test]` would recurse into itself (see scale_tests)
-    use super::spring_step;
+    use super::{pointer_gone, spring_step};
+    use gpui_kit::{point, px};
+
+    #[test]
+    fn pointer_gone_requires_staleness_and_outside_zone() {
+        let inside = point(px(100.), px(200.));
+        let right = point(px(500.), px(200.));
+        let above = point(px(100.), px(10.));
+        let fresh = std::time::Duration::from_millis(500);
+        let stale = std::time::Duration::from_millis(1000);
+        // inside the zone never counts as gone, however stale
+        assert!(!pointer_gone(inside, 300.0, 44.0, stale));
+        // outside but recently seen: the normal grace may still be running
+        assert!(!pointer_gone(right, 300.0, 44.0, fresh));
+        assert!(!pointer_gone(above, 300.0, 44.0, fresh));
+        // outside and stale: a missed hover-out must be assumed
+        assert!(pointer_gone(right, 300.0, 44.0, stale));
+        assert!(pointer_gone(above, 300.0, 44.0, stale));
+    }
 
     #[test]
     fn overlay_spring_reaches_target_monotonically_without_overshoot() {
