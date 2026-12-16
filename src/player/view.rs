@@ -990,13 +990,23 @@ impl Render for PlayerView {
                     }
                     let now = Instant::now();
                     let dbl = this.last_click.map(|t| now.duration_since(t) < Duration::from_millis(300)).unwrap_or(false);
-                    this.last_click = Some(now);
                     if dbl {
-                        // undo the fill/unfill toggle from the first click, then toggle play/pause
-                        crate::ui::app::toggle_windowed_fullscreen(window, cx);
+                        this.last_click = None;
                         this.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
                     } else {
-                        crate::ui::app::toggle_windowed_fullscreen(window, cx);
+                        this.last_click = Some(now);
+                        let at = now;
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_millis(300)).await;
+                            let _ = this.update(cx, |this, cx| {
+                                if this.last_click == Some(at) {
+                                    this.last_click = None;
+                                    crate::ui::app::toggle_windowed_fullscreen_flags(cx);
+                                    this.poke(cx);
+                                }
+                            });
+                        })
+                        .detach();
                     }
                     this.poke(cx);
                 })),
