@@ -908,7 +908,7 @@ impl Render for PlayerView {
             )
             .child(surface);
 
-        // click layer: pause / double-click fullscreen
+        // click layer: single click = fill/unfill window, double click = play/pause, middle click = fullscreen
         root = root.child(
             div()
                 .id("click-layer")
@@ -948,6 +948,17 @@ impl Render for PlayerView {
                     }),
                 )
                 .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        if this.mini || this.pip {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        crate::ui::app::toggle_fullscreen(window, cx);
+                        this.poke(cx);
+                    }),
+                )
+                .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                         if this.mini {
@@ -980,15 +991,12 @@ impl Render for PlayerView {
                     let now = Instant::now();
                     let dbl = this.last_click.map(|t| now.duration_since(t) < Duration::from_millis(300)).unwrap_or(false);
                     this.last_click = Some(now);
-                    if dbl && store::settings_snapshot().double_click_fullscreen {
-                        crate::ui::app::toggle_fullscreen(window, cx);
-                        // undo the pause toggle from the first click, and its bezel
-                        this.player.update(cx, |p, cx| {
-                            p.toggle_pause(cx);
-                            p.clear_keyboard_feedback();
-                        });
-                    } else {
+                    if dbl {
+                        // undo the fill/unfill toggle from the first click, then toggle play/pause
+                        crate::ui::app::toggle_windowed_fullscreen(window, cx);
                         this.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
+                    } else {
+                        crate::ui::app::toggle_windowed_fullscreen(window, cx);
                     }
                     this.poke(cx);
                 })),
@@ -2458,14 +2466,18 @@ impl PlayerView {
                     }
                 }))
             })
-            .when(!ui.fullscreen && !self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
-                    crate::ui::app::toggle_theater_mode(cx);
-                }))
-                // The menu item is easy to miss; bring the button back next to Theater (#462).
-                .child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, "'")).on_click(|_, window, cx| {
-                    crate::ui::app::toggle_windowed_fullscreen(window, cx);
-                }))
+            .when(!self.pip && !narrow, |d| {
+                d.when(!ui.fullscreen, |d| {
+                    d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
+                        crate::ui::app::toggle_theater_mode(cx);
+                    }))
+                })
+                .when(!ui.fullscreen || ui.windowed, |d| {
+                    // The menu item is easy to miss; bring the button back next to Theater (#462).
+                    d.child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, "'")).on_click(|_, window, cx| {
+                        crate::ui::app::toggle_windowed_fullscreen(window, cx);
+                    }))
+                })
             })
             .when(!self.pip, |d| {
                 d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f")).on_click(|_, window, cx| {
