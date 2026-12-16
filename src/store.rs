@@ -81,6 +81,7 @@ pub struct Settings {
     pub captions_enabled: bool,
     pub captions_lang: String,
     pub loop_video: bool,
+    pub live_chat: bool,
     pub seek_step: f64,
     // SponsorBlock / DeArrow / RYD
     pub sponsorblock: bool,
@@ -269,6 +270,7 @@ impl Default for Settings {
             captions_enabled: false,
             captions_lang: "en".into(),
             loop_video: false,
+            live_chat: false,
             seek_step: 5.0,
             sponsorblock: true,
             sponsorblock_server: "https://sponsor.ajay.app".into(),

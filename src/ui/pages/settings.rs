@@ -590,6 +590,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Force original audio", "Play the original language instead of auto-dubbed tracks", switch("orig", s.original_audio, |s, v| s.original_audio = v, cx), cx))
+            .child(row(
+                "Live chat",
+                "Show and load live chat on streams",
+                switch("livechat", s.live_chat, |s, v| s.live_chat = v, cx),
+                cx,
+            ))
     }
 
     fn tweaks(&self, cx: &mut Context<Self>) -> Div {
