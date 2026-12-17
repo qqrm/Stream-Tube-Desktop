@@ -346,7 +346,6 @@ pub struct PlayerView {
     /// pointer on the volume button/slider: in the narrow (Shorts) frame the slider
     /// only slides out then, like YouTube's
     vol_hover: bool,
-    last_click: Option<Instant>,
     /// left button held on the video; after a moment it plays at 2x
     press: Option<Instant>,
     press_boosted: bool,
@@ -467,7 +466,6 @@ impl PlayerView {
             zone_seek: None,
             drag_vol: false,
             vol_hover: false,
-            last_click: None,
             press: None,
             press_boosted: false,
             pip_press: None,
@@ -970,7 +968,7 @@ impl Render for PlayerView {
                         crate::ui::app::open_player_menu(ev.position, items, window, cx);
                     }),
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                     // the release that ends a press-and-hold, or a PiP window move, isn't a click
                     this.pip_press = None;
                     if std::mem::take(&mut this.press_boosted) || std::mem::take(&mut this.pip_moved) {
@@ -988,25 +986,10 @@ impl Render for PlayerView {
                         navigate_to_current(this, window, cx);
                         return;
                     }
-                    let now = Instant::now();
-                    let dbl = this.last_click.map(|t| now.duration_since(t) < Duration::from_millis(300)).unwrap_or(false);
-                    if dbl {
-                        this.last_click = None;
+                    // single click does nothing: a click must never act before
+                    // a double click resolves, and the fill action is gone
+                    if ev.click_count() == 2 {
                         this.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
-                    } else {
-                        this.last_click = Some(now);
-                        let at = now;
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(Duration::from_millis(300)).await;
-                            let _ = this.update(cx, |this, cx| {
-                                if this.last_click == Some(at) {
-                                    this.last_click = None;
-                                    crate::ui::app::toggle_windowed_fullscreen_flags(cx);
-                                    this.poke(cx);
-                                }
-                            });
-                        })
-                        .detach();
                     }
                     this.poke(cx);
                 })),

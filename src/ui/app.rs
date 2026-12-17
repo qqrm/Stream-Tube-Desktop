@@ -602,23 +602,6 @@ pub fn toggle_windowed_fullscreen(window: &mut Window, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Like `toggle_windowed_fullscreen`, but without a Window handle.
-/// Safe for the normal/windowed cases (no OS fullscreen transition needed).
-pub fn toggle_windowed_fullscreen_flags(cx: &mut App) {
-    let ui = cx.global_mut::<UiState>();
-    if ui.windowed {
-        ui.windowed = false;
-        ui.fullscreen = false;
-    } else if ui.fullscreen {
-        // real OS fullscreen -> keep fullscreen flag but mark windowed; best-effort without window
-        ui.windowed = true;
-    } else {
-        ui.fullscreen = true;
-        ui.windowed = true;
-    }
-    cx.refresh_windows();
-}
-
 /// Leaves either kind of fullscreen.
 pub fn exit_fullscreen(window: &mut Window, cx: &mut App) {
     let ui = cx.global_mut::<UiState>();
@@ -5092,6 +5075,7 @@ impl AppView {
     fn capture_fullscreen_escape(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape"
             && cx.global::<UiState>().fullscreen
+            && !cx.global::<UiState>().windowed
             && !self.dl_panel
             && self.dialog.is_none()
             && cx.global::<OpenMenu>().0.is_none()
@@ -5228,6 +5212,12 @@ impl AppView {
                 self.show_suggestions = false;
                 window.focus(&self.focus, cx);
                 cx.notify();
+                return;
+            }
+            // a filled window stays filled: Esc does not shrink it, the fill
+            // button (or ') is the way out
+            if cx.global::<UiState>().windowed {
+                cx.stop_propagation();
                 return;
             }
             if !dialog_focused && !self.history.is_empty() {
