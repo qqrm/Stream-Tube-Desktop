@@ -590,6 +590,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Force original audio", "Play the original language instead of auto-dubbed tracks", switch("orig", s.original_audio, |s, v| s.original_audio = v, cx), cx))
+            .child(row(
+                "Live chat",
+                "Show and load live chat on streams",
+                switch("livechat", s.live_chat, |s, v| s.live_chat = v, cx),
+                cx,
+            ))
     }
 
     fn tweaks(&self, cx: &mut Context<Self>) -> Div {
@@ -626,7 +632,6 @@ impl SettingsPage {
                 .child(row("Show Dislike button", "", switch("shdis", s.shorts_show_dislike, |s, v| s.shorts_show_dislike = v, cx), cx))
             })
             .child(row("Remember last quality", "Use the quality you picked last as the default", switch("rq", s.remember_quality, |s, v| s.remember_quality = v, cx), cx))
-            .child(row("Double-click for fullscreen", "", switch("dcf", s.double_click_fullscreen, |s, v| s.double_click_fullscreen = v, cx), cx))
             .child(row("Exit fullscreen when a video ends", "", switch("efe", s.exit_fullscreen_at_end, |s, v| s.exit_fullscreen_at_end = v, cx), cx))
             .child(row(
                 "Controls shade",

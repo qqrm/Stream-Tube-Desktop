@@ -5075,6 +5075,7 @@ impl AppView {
     fn capture_fullscreen_escape(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape"
             && cx.global::<UiState>().fullscreen
+            && !cx.global::<UiState>().windowed
             && !self.dl_panel
             && self.dialog.is_none()
             && cx.global::<OpenMenu>().0.is_none()
@@ -5211,6 +5212,12 @@ impl AppView {
                 self.show_suggestions = false;
                 window.focus(&self.focus, cx);
                 cx.notify();
+                return;
+            }
+            // a filled window stays filled: Esc does not shrink it, the fill
+            // button (or ') is the way out
+            if cx.global::<UiState>().windowed {
+                cx.stop_propagation();
                 return;
             }
             if !dialog_focused && !self.history.is_empty() {

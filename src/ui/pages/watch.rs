@@ -216,6 +216,9 @@ impl WatchPage {
     }
 
     fn make_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !store::settings_snapshot().live_chat {
+            return;
+        }
         let placeholder = if crate::incognito::active() {
             "Turn off Incognito to chat"
         } else if crate::api::auth::signed_in() || crate::api::web::connected() {
@@ -245,6 +248,9 @@ impl WatchPage {
 
     /// Starts (or restarts, after a view switch) polling the live chat.
     fn start_chat(&mut self, cx: &mut Context<Self>) {
+        if !store::settings_snapshot().live_chat {
+            return;
+        }
         let Some((top_tok, all_tok)) = self.info.ready().and_then(|w| w.live_chat.clone()) else { return };
         let Some(chat) = &mut self.chat else { return };
         chat.generation += 1;
